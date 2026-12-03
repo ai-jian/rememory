@@ -12,7 +12,7 @@ window.CONFIG = {
   shop_reach: { value: 0.2, min: 0, max: 0.45, step: 0.05 },        // 深度低于它，才碰得到店里的东西
   inside_reach: { value: 0.8, min: 0.55, max: 1, step: 0.05 },      // 深度高于它，才碰得到表里的东西
   // --- 画面 ---
-  render_fps: { value: 30, min: 4, max: 60, step: 1 },              // 画面在动的时候每秒最多重画几次
+  render_fps: { value: 60, min: 4, max: 60, step: 1 },              // 画面在动的时候每秒最多重画几次
   idle_fps: { value: 0, min: 0, max: 12, step: 1 },                 // 什么都没动的时候每秒重画几次（0 是不重画）
   boil_rate: { value: 0, min: 0, max: 12, step: 1 },                // 毛每秒换几次位置（0 是毛不动；大于 0 是定格动画那种抖）
   touch_radius: { value: 46, min: 20, max: 90, step: 2 },           // 点到东西附近多少像素算点中

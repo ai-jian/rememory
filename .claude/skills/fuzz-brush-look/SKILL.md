@@ -118,6 +118,23 @@ canvas to CSS size × `devicePixelRatio` and scale the drawing, as
 `references/look-lab.html` does not do this yet. When a machine is slow, repaint
 less often; never make the picture coarser to save time.
 
+### 4c. Anything that moves is drawn by a shader, not on the CPU
+
+`references/look-lab.html` draws every hair with Canvas 2D on the CPU. That is
+fine for one still. In a playable page it took **1.5 seconds a repaint** on the
+user's computer (2026-12-03). For anything interactive, use the shader version
+in `prototypes/rememory-inside-fuzz-2026-12-03/index.html` (section "the look,
+on the graphics card"): light, colour-family, depth and detail passes into
+render targets, a small "burst map" (family, light, brush size per spot), then
+one full-screen fragment shader that draws base, bursts in four size classes,
+and detail hairs. Same rules, same numbers.
+
+Two traps met on the way:
+- Do not make the hairs "boil" (re-randomise) on a timer. It reads as a lagging
+  computer, not as stop motion. Hairs hold still; repaint only what changed.
+- After any change to lighting or shadows, look at a still. A broken shadow map
+  silently puts the whole picture in its shadow colours (the bench goes purple).
+
 ### 5. Things that were tried and rejected
 
 Do not bring these back without asking:

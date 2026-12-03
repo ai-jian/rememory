@@ -4,7 +4,9 @@
 <style>
 html,body{margin:0;height:100%;background:#03090b;overflow:hidden;touch-action:none}
 #wrap{width:100vw;height:100vh;display:flex;align-items:center;justify-content:center}
-canvas#out{max-width:100vw;max-height:100vh;aspect-ratio:16/9;width:100vw;display:block;cursor:pointer}
+#wrap{position:relative}
+canvas{position:absolute;inset:0;margin:auto;max-width:100vw;max-height:100vh;aspect-ratio:16/9;width:100vw;display:block}
+canvas#out{cursor:pointer}
 </style></head><body>
 <div id="wrap"><canvas id="out" width="1280" height="720"></canvas></div>
 <script src="vendor/three.min.js"></script>
@@ -17,7 +19,7 @@ let mode = 'D', depth = 0, mx = 0, my = 0, T = 0, QCW = Number(Q.get('q')) || 3;
 const tune = new Proxy({}, { get: (_, k) => { const v = window.CONFIG[k]; return v && typeof v === 'object' ? v.value : v; } });
 const out = document.getElementById('out'), octx = out.getContext('2d'), W = 1280, H = 720;
 let SS = 1; // how many real screen pixels one picture unit is. The picture is drawn at the screen's own pixels: a stretched canvas turns fine hairs to mush
-const worldC = document.createElement('canvas'); worldC.width = W; worldC.height = H; const ctx = worldC.getContext('2d'); // the styled world is drawn here, a few times a second; the screen copies it every frame
+const V0 = new THREE.Vector3(); let camLook = [0, 0, 0];
 // ---- inks: warm light against cool shadow, on a near-black ground ----
 const INK = { bg: '#051317', cream: [246, 232, 190], teal: [58, 150, 150], red: [240, 78, 44], gold: [255, 196, 46] };
 // ---- the 3D world: the snowfield inside IS the dial of the watch on the bench ----
@@ -59,7 +61,7 @@ for (const o of scene.children.slice(C0)) { const K = 0.72; o.position.set(-5 + 
 add(new THREE.PlaneGeometry(90, 50), mat(0x3a3a3a), 0, 14, -22);                           // back wall
 // the lamp: in the shop a lamp; from inside the watch, it is the moon
 const lampBall = add(new THREE.SphereGeometry(1.5, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffffff }), 7, 13, -12);
-const lamp = new THREE.DirectionalLight(0xffffff, 1.25); lamp.castShadow = true; lamp.shadow.autoUpdate = false; // the shadow is worked out once per repaint, not once per pass lamp.shadow.mapSize.set(2048, 2048); scene.add(lamp); scene.add(lamp.target);
+const lamp = new THREE.DirectionalLight(0xffffff, 1.25); lamp.castShadow = true; lamp.shadow.mapSize.set(2048, 2048); scene.add(lamp); scene.add(lamp.target);
 const LDIR = new THREE.Vector3(8, 10, -5).normalize();
 scene.add(new THREE.AmbientLight(0xffffff, 0.12));
 // watch scale: the tiny world standing on the dial
@@ -102,148 +104,108 @@ function setCam() {
   const t = depth, e = t * t * (3 - 2 * t), R = 260, k = (Math.pow(R, 1 - e) - 1) / (R - 1); // exponential dive: equal turns feel like equal steps at every scale
   const p = IN.p.map((v, i) => v + (SHOP.p[i] - v) * k), l = IN.l.map((v, i) => v + (SHOP.l[i] - v) * k), dist = Math.hypot(p[0], p[1], p[2]);
   const sway = 0.06 * (0.02 + dist); p[0] += mx * sway * 4; p[1] += -my * sway * 1.5 + Math.sin(T * 0.5) * sway * 0.3;
-  cam.position.set(p[0], Math.max(0.02, p[1]), p[2]); cam.near = Math.max(0.004, dist * 0.02); cam.far = 400; cam.updateProjectionMatrix(); cam.lookAt(l[0], l[1], l[2]);
+  cam.position.set(p[0], Math.max(0.02, p[1]), p[2]); cam.near = Math.max(0.004, dist * 0.02); cam.far = 400; cam.updateProjectionMatrix(); cam.lookAt(l[0], l[1], l[2]); camLook = l; cam.updateMatrixWorld();
   const S = Math.min(26, Math.max(1.3, dist * 1.25)), sc = lamp.shadow.camera; lamp.target.position.set(l[0], 0, l[2]); lamp.position.copy(lamp.target.position).addScaledVector(LDIR, S * 4);
   sc.left = sc.bottom = -S; sc.right = sc.top = S; sc.near = S * 0.2; sc.far = S * 9; sc.updateProjectionMatrix(); lamp.shadow.bias = -0.0004; lamp.shadow.normalBias = S * 0.006;
 }
-const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true }); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-const small = document.createElement('canvas'), sctx = small.getContext('2d', { willReadFrequently: true });
-// ---- the unit: a tiny burst of hairs, one set per ink ----
-let vs = 7; function vr() { vs = (Math.imul(vs, 1664525) + 1013904223) >>> 0; return vs / 4294967296; }
-function burst(rgb, S) { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), col = (k, a) => `rgba(${rgb.map(v => Math.min(255, v * k) | 0).join(',')},${a})`;
-  const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * 0.3); gr.addColorStop(0, col(1, 0.95)); gr.addColorStop(0.5, col(1, 0.5)); gr.addColorStop(1, col(1, 0)); g.fillStyle = gr; g.fillRect(0, 0, S, S); g.lineCap = 'round';
-  for (let i = 0; i < 11; i++) { const a = vr() * 6.283, L = S / 2 * (0.45 + 0.55 * vr()); g.strokeStyle = col(0.85 + vr() * 0.4, 0.7); g.lineWidth = 0.9 + vr() * 0.6; g.beginPath(); g.moveTo(S / 2, S / 2); g.lineTo(S / 2 + Math.cos(a) * L, S / 2 + Math.sin(a) * L); g.stroke(); }
-  return c; }
-// ---- colour families: each has a lit colour and a shadow colour of nearly the same lightness. Lit is warmer (toward yellow), shadow is cooler with a tint shift.
+// ================= the look, on the graphics card =================
+// Same rules as .claude/skills/fuzz-brush-look, but every hair is worked out by a shader, so a repaint costs a few milliseconds.
+// Passes: light, colour family, depth, details -> a small "burst map" (family, light, brush size at each spot) -> the picture.
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false }); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; // the shadow is worked out once per repaint, in the light pass
+renderer.domElement.id = 'gl'; document.getElementById('wrap').insertBefore(renderer.domElement, out);
 function rgbOf(h, s, l) { h = ((h % 360) + 360) % 360 / 360; s /= 100; l /= 100; const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p2 = 2 * l - q, f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p2 + (q - p2) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p2 + (q - p2) * (2 / 3 - t) * 6 : p2; }; return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255]; }
-const FAMS = [
-  { name: 'cream', lit: [46, 96, 87], sh: [222, 58, 76], size: 1, hairs: 15, body: 0.8 },
-  { name: 'red', lit: [18, 100, 58], sh: [334, 78, 47], size: 1, hairs: 15, body: 0.85 },
-  { name: 'gold', lit: [52, 100, 66], sh: [22, 98, 54], size: 0.7, hairs: 12, body: 0.9, always: true },
-  { name: 'wood', lit: [30, 82, 50], sh: [296, 30, 40], size: 1.05, hairs: 11, body: 0.7 },
-  { name: 'teal', lit: [156, 58, 40], sh: [216, 58, 37], size: 1, hairs: 11, body: 0.7 },
-  { name: 'night', lit: [174, 52, 24], sh: [236, 50, 19], size: 1.1, hairs: 7, body: 0.5 },
-  { name: 'ink', lit: [212, 45, 20], sh: [262, 42, 14], size: 0.8, hairs: 8, body: 0.8 },
-];
 function hslOf(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn; if (!d) return [0, 0, l * 100]; const s = d / (1 - Math.abs(2 * l - 1)); let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [h * 60, s * 100, l * 100]; }
-const STEPS = 5, HUES = [-15, -7.5, 0, 7.5, 15], RAMPSPR = {}, RAMPCOL = {}, BASE = {};
-FAMS.forEach((F, f) => { const a = rgbOf(...F.lit), b = rgbOf(...F.sh); for (let st = 0; st < STEPS; st++) { const t = st / (STEPS - 1), c = a.map((v, i) => b[i] + (v - b[i]) * t); BASE[f * STEPS + st] = c; const [h, sa, li] = hslOf(...c); HUES.forEach((dh, hi) => { const cc = rgbOf(h + dh, Math.min(100, sa * 1.06), Math.min(96, li + 5 + (hi % 2) * 3)), k = (f * STEPS + st) * 5 + hi; RAMPSPR[k] = [0, 1, 2].map(() => burst(cc, 28)); RAMPCOL[k] = al => `rgba(${cc.map(v => v | 0).join(',')},${al})`; }); } });
-const baseC = document.createElement('canvas'), bctx = baseC.getContext('2d');
+// colour families: a lit colour and a shadow colour of nearly the same lightness. Lit is warmer, shadow is cooler with a tint shift.
+const FAMS = [
+  { name: 'cream', lit: [46, 96, 87], sh: [222, 58, 76] }, { name: 'red', lit: [18, 100, 58], sh: [334, 78, 47] }, { name: 'gold', lit: [52, 100, 66], sh: [22, 98, 54] },
+  { name: 'wood', lit: [30, 82, 50], sh: [296, 30, 40] }, { name: 'teal', lit: [156, 58, 40], sh: [216, 58, 37] }, { name: 'night', lit: [174, 52, 24], sh: [236, 50, 19] }, { name: 'ink', lit: [212, 45, 20], sh: [262, 42, 14] },
+];
+const STEPS = 5, HUES = [-15, -7.5, 0, 7.5, 15];
+const palData = new Uint8Array(25 * 7 * 4), litV = [], shV = [];
+FAMS.forEach((F, f) => { const a = rgbOf(...F.lit), b = rgbOf(...F.sh); litV.push(new THREE.Vector3(a[0] / 255, a[1] / 255, a[2] / 255)); shV.push(new THREE.Vector3(b[0] / 255, b[1] / 255, b[2] / 255));
+  for (let st = 0; st < STEPS; st++) { const t = st / (STEPS - 1), c = a.map((v, i) => b[i] + (v - b[i]) * t), [h, sa, li] = hslOf(...c);
+    HUES.forEach((dh, hi) => { const cc = rgbOf(h + dh, Math.min(100, sa * 1.06), Math.min(96, li + 5 + (hi % 2) * 3)), o = (f * 25 + st * 5 + hi) * 4; palData[o] = cc[0]; palData[o + 1] = cc[1]; palData[o + 2] = cc[2]; palData[o + 3] = 255; }); } });
+const palTex = new THREE.DataTexture(palData, 25, 7, THREE.RGBAFormat); palTex.magFilter = palTex.minFilter = THREE.NearestFilter; palTex.needsUpdate = true;
 const famOf = hex => hex === RED ? 1 : hex === GOLD ? 2 : hex === 0x8a8a8a ? 3 : (hex === 0x4a4a4a || hex === DIM) ? 4 : hex === 0x3a3a3a ? 5 : ((hex >> 16) & 255) < 0x40 ? 6 : 0;
-const whiteLit = new THREE.MeshLambertMaterial({ color: 0xffffff });
-scene.traverse(o => { if (!o.isMesh) return; const glow = o.material.isMeshBasicMaterial || (o.material.emissive && o.material.emissive.getHex() > 0x800000), f = famOf(o.material.color.getHex());
-  o.receiveShadow = true; o.castShadow = !o.material.isMeshBasicMaterial && o.geometry.type !== 'PlaneGeometry';
-  o.userData.lit = o.material; const wp = o.getWorldPosition(new THREE.Vector3()), hx = o.material.color.getHex(), subj = hx === 0x8a8a8a || hx === 0x4a4a4a || hx === 0x3a3a3a || o === dial; // the bit now marks the big background fills
-  o.userData.id = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB((f * 32 + 16 + (subj ? 8 : 0)) / 255, glow ? 1 : 0, 0, THREE.SRGBColorSpace) }); });
-const detailR = new THREE.WebGLRenderer({ antialias: true, alpha: true }); detailR.setSize(W, H, false); detailR.setClearColor(0x000000, 0);
-const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false }), LV = new THREE.Vector3();
+const whiteLit = new THREE.MeshLambertMaterial({ color: 0xffffff }), depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false }), LV = new THREE.Vector3();
+const RAWV = 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const toward = (h, target, amt) => { const d = ((target - h + 540) % 360) - 180; return h + Math.max(-amt, Math.min(amt, d)); };
-scene.traverse(o => { if (!o.isMesh || o.userData.detail === undefined) return; const c = o.userData.detail, [h, sa, li] = hslOf(c >> 16 & 255, c >> 8 & 255, c & 255), glow = o.material.emissive && o.material.emissive.getHex() > 0x800000;
-  const lit = rgbOf(toward(h, 50, 8), sa, Math.min(97, li + 2)), sh = glow ? lit : rgbOf(toward(h, 250, 30), Math.max(sa * 0.9, 34), li - Math.min(9, li * 0.3));
+scene.traverse(o => { if (!o.isMesh) return; const glow = o.material.isMeshBasicMaterial || (o.material.emissive && o.material.emissive.getHex() > 0x800000), hx = o.material.color.getHex(), f = famOf(hx);
+  o.receiveShadow = true; o.castShadow = !o.material.isMeshBasicMaterial && o.geometry.type !== 'PlaneGeometry'; o.userData.lit = o.material;
+  const bg = hx === 0x8a8a8a || hx === 0x4a4a4a || hx === 0x3a3a3a || o === dial; // the big background fills
+  o.userData.id = new THREE.ShaderMaterial({ uniforms: { c: { value: new THREE.Vector4((f + 1) / 8, glow ? 1 : 0, bg ? 1 : 0, 1) } }, vertexShader: RAWV, fragmentShader: 'uniform vec4 c; void main(){ gl_FragColor = c; }' });
+  if (o.userData.detail === undefined) return; // the things that must read get their own colour, warm in the light and cool in the shade
+  const c = o.userData.detail, [h, sa, li] = hslOf(c >> 16 & 255, c >> 8 & 255, c & 255), lit = rgbOf(toward(h, 50, 8), sa, Math.min(97, li + 2)), sh = glow ? lit : rgbOf(toward(h, 250, 30), Math.max(sa * 0.9, 34), li - Math.min(9, li * 0.3));
   o.userData.dm = new THREE.ShaderMaterial({ uniforms: { lit: { value: new THREE.Vector3(...lit.map(v => v / 255)) }, sh: { value: new THREE.Vector3(...sh.map(v => v / 255)) }, L: { value: LV } },
     vertexShader: 'varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: 'uniform vec3 lit; uniform vec3 sh; uniform vec3 L; varying vec3 vN; void main(){ float t = smoothstep(-0.3, 0.6, dot(normalize(vN), L)); gl_FragColor = vec4(mix(sh, lit, t), 1.0); }' }); });
-const dc = document.createElement('canvas'); dc.width = W; dc.height = H; const dctx = dc.getContext('2d', { willReadFrequently: true });
-function drawDetail(rnd) { // the things that must read. Same brush, only very small: the colour sits solid, the edge stays a line, and it is still hair
-  LV.copy(LDIR).transformDirection(cam.matrixWorldInverse);
-  scene.background = null; scene.traverse(o => { if (o.isMesh) o.material = o.userData.dm || depthOnly; });
-  detailR.render(scene, cam); scene.traverse(o => { if (o.isMesh) o.material = o.userData.lit; }); scene.background = new THREE.Color(0x000000);
-  dctx.clearRect(0, 0, W, H); dctx.drawImage(detailR.domElement, 0, 0, W, H); ctx.drawImage(detailR.domElement, 0, 0, W, H);
-  const d = dctx.getImageData(0, 0, W, H).data, G = 3; ctx.lineCap = 'round'; ctx.lineWidth = 0.7;
-  for (let y = 1; y < H; y += G) for (let x = 1; x < W; x += G) {
-    const X = Math.min(W - 1, x + (rnd() * G | 0)), Y = Math.min(H - 1, y + (rnd() * G | 0)), i = (Y * W + X) * 4; if (d[i + 3] < 200) continue;
-    const r = d[i], g = d[i + 1], b = d[i + 2], [h, sa, li] = hslOf(r, g, b), hi = rnd() * 5 | 0, c = rgbOf(h + HUES[hi], Math.min(100, sa * 1.05), Math.min(97, li + (hi % 2 ? 5 : -2)));
-    ctx.strokeStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},0.8)`; ctx.beginPath();
-    for (let k = 0; k < 5; k++) { const a = rnd() * 6.283, len = 1.5 + rnd() * 3.5, ex = X + Math.cos(a) * len, ey = Y + Math.sin(a) * len, j = ((ey | 0) * W + (ex | 0)) * 4;
-      if (ex < 0 || ey < 0 || ex >= W || ey >= H) continue;
-      if (d[j + 3] > 200 && Math.abs(d[j] - r) + Math.abs(d[j + 1] - g) + Math.abs(d[j + 2] - b) > 90) continue; // do not cross into the next detail: eyes stay eyes
-      const o = d[j + 3] > 200 ? 1 : 0.45; ctx.moveTo(X, Y); ctx.lineTo(X + (ex - X) * o, Y + (ey - Y) * o); } // past the edge, only a little
-    ctx.stroke(); }
-}
-const depthMat = new THREE.ShaderMaterial({ uniforms: { n: { value: 1 }, f: { value: 400 } }, vertexShader: 'varying float vz; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vz = -mv.z; gl_Position = projectionMatrix * mv; }', fragmentShader: 'uniform float n; uniform float f; varying float vz; void main(){ gl_FragColor = vec4(vec3(clamp(log(vz / n) / log(f / n), 0.0, 0.98)), 1.0); }' });
-function depthPass() { depthMat.uniforms.n.value = cam.near; scene.background = new THREE.Color(0xffffff); scene.overrideMaterial = depthMat; renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, small.width, small.height); const d = sctx.getImageData(0, 0, small.width, small.height).data; scene.overrideMaterial = null; scene.background = new THREE.Color(0x000000); return d; }
-function pass(light) { // light: every surface white, so the picture is light alone; otherwise: a flat code for each colour family
-  scene.background = new THREE.Color(light ? 0x000000 : 0x0000ff); scene.overrideMaterial = light ? whiteLit : null;
-  if (!light) scene.traverse(o => { if (o.isMesh) { o.material = o.userData.id; if (o.userData.dm) o.visible = false; } });
-  renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, small.width, small.height); const d = sctx.getImageData(0, 0, small.width, small.height).data;
-  if (!light) scene.traverse(o => { if (o.isMesh) { o.material = o.userData.lit; o.visible = !o.userData.off; } }); scene.overrideMaterial = null; scene.background = new THREE.Color(0x000000); return d;
-}
-const SPR = {}; for (const k of ['cream', 'teal', 'red', 'gold']) SPR[k] = [0, 1, 2].map(() => burst(INK[k], 28));
-const BAYER = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
-const RAMP = ' .·:;!+=ixoOX#&@';
-const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >> 13)) * 1274126177 | 0; return ((h ^ (h >> 16)) >>> 0) / 4294967296; };
-function inkOf(r, g, b) { if (r > 60 && r > 1.5 * b && g > 0.55 * r && g < 0.95 * r) return 'gold'; if (r > 40 && r > 1.9 * g) return 'red'; return 'cream'; }
+const depthMat = new THREE.ShaderMaterial({ uniforms: { d0: { value: 1 }, d1: { value: 10 } }, vertexShader: 'varying float vz; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vz = -mv.z; gl_Position = projectionMatrix * mv; }', fragmentShader: 'uniform float d0; uniform float d1; varying float vz; void main(){ gl_FragColor = vec4(vec3(clamp(log(vz / d0) / log(d1 / d0), 0.0, 1.0)), 1.0); }' });
+const RT = (filter, samples) => new THREE.WebGLRenderTarget(4, 4, { minFilter: filter, magFilter: filter, depthBuffer: true, samples: samples || 0 });
+const tLight = RT(THREE.LinearFilter), tId = RT(THREE.NearestFilter), tDepth = RT(THREE.NearestFilter), tDetail = RT(THREE.LinearFilter, 4), tBurst = new THREE.WebGLRenderTarget(W / 4, H / 4, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quadGeo = new THREE.PlaneGeometry(2, 2), QV = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+// the burst map: for each spot, which colour family, how much light, and how big the brush is there
+const burstMat = new THREE.ShaderMaterial({ uniforms: { tId: { value: tId.texture }, tLight: { value: tLight.texture }, tDepth: { value: tDepth.texture } }, vertexShader: QV, fragmentShader: `
+uniform sampler2D tId; uniform sampler2D tLight; uniform sampler2D tDepth; varying vec2 vUv; const vec2 RES = vec2(1280.0, 720.0);
+void main(){ vec4 id = texture2D(tId, vUv); if (id.a < 0.5) { gl_FragColor = vec4(0.0); return; }
+  float z = texture2D(tDepth, vUv).r, dE = 70.0;
+  for (int r = 0; r < 10; r++) { float rad = 3.0 + float(r) * 2.0 + float(r * r) * 0.55; bool hit = false;
+    for (int a = 0; a < 8; a++) { float an = float(a) * 0.7854 + float(r) * 0.39; vec2 q = vUv + vec2(cos(an), sin(an)) * rad / RES; vec4 j = texture2D(tId, q);
+      if (j.a < 0.5 || abs(j.r - id.r) > 0.05 || abs(j.b - id.b) > 0.5 || abs(texture2D(tDepth, q).r - z) > 0.03) hit = true; }
+    if (hit) { dE = rad; break; } }
+  float k; // background fills: small near, big far. One shape: big in the middle, small toward its edge
+  if (id.b > 0.5) { float kc = 0.4 + 1.5 * pow(z, 0.8); k = 0.35 + (kc - 0.35) * min(1.0, dE / 30.0); }
+  else { float e = min(1.0, dE / 60.0); k = 0.28 + 1.75 * e * e * (3.0 - 2.0 * e); }
+  float l = id.g > 0.5 ? 1.0 : smoothstep(0.0, 1.0, clamp((pow(texture2D(tLight, vUv).r, 0.4545) - 0.12) / 0.6, 0.0, 1.0));
+  gl_FragColor = vec4(id.r, l, k / 2.5, 1.0); }` });
+const finalMat = new THREE.ShaderMaterial({ uniforms: { tId: { value: tId.texture }, tLight: { value: tLight.texture }, tDetail: { value: tDetail.texture }, tBurst: { value: tBurst.texture }, tPal: { value: palTex }, lit: { value: litV }, sh: { value: shV }, seed: { value: 0 }, px: { value: 1 } }, vertexShader: QV, fragmentShader: `
+precision highp float;
+uniform sampler2D tId; uniform sampler2D tLight; uniform sampler2D tDetail; uniform sampler2D tBurst; uniform sampler2D tPal; uniform vec3 lit[7]; uniform vec3 sh[7]; uniform float seed; uniform float px; varying vec2 vUv;
+const vec2 RES = vec2(1280.0, 720.0);
+vec2 h22(vec2 p){ vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+float h11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float seg(vec2 p, vec2 a, vec2 d, float len){ vec2 v = p - a; float t = clamp(dot(v, d), 0.0, len); return length(v - d * t); }
+vec3 hue(vec3 c, float a){ const vec3 k = vec3(0.57735); float ca = cos(a), sa = sin(a); return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca); }
+void bursts(inout vec3 col, vec2 p, float cell, float lo, float hi, float salt){ // one size class of bursts: two grids, half a cell apart
+  for (int layer = 0; layer < 2; layer++) { float off = float(layer) * 0.5; vec2 g = p / cell + off, b0 = floor(g);
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { vec2 id = b0 + vec2(float(dx), float(dy)), r = h22(id + salt + off * 91.0 + seed), c = (id + r - off) * cell;
+      float dist = distance(p, c); if (dist > cell) continue; vec4 b = texture2D(tBurst, c / RES); if (b.a < 0.5) continue;
+      float len = 17.0 * b.b * 2.5; if (len <= lo || len > hi || dist > len) continue;
+      float fam = floor(b.r * 8.0 + 0.5) - 1.0, st = floor(min(b.g, 0.999) * 5.0), hix = floor(r.x * 4.999), key = dot(id, vec2(12.9898, 78.233)) + salt;
+      vec3 hc = texture2D(tPal, vec2((st * 5.0 + hix + 0.5) / 25.0, (fam + 0.5) / 7.0)).rgb;
+      for (int i = 0; i < 22; i++) { float fi = float(i), a = h11(key + fi * 1.37) * 6.2832, L = len * (0.45 + 0.55 * h11(key + fi * 2.71 + 5.0));
+        float d = seg(p, c, vec2(cos(a), sin(a)), L); col = mix(col, hc, 0.92 * (1.0 - smoothstep(0.38 - px * 0.5, 0.38 + px * 0.5, d))); } } } }
+void main(){ vec2 p = vUv * RES; vec4 id = texture2D(tId, vUv); vec3 col = vec3(0.02, 0.075, 0.09);
+  // 1. the base colour: the thing's own colour at its temperature, not darker and lighter
+  if (id.a > 0.5) { int f = int(floor(id.r * 8.0 + 0.5)) - 1; float l = id.g > 0.5 ? 1.0 : smoothstep(0.0, 1.0, clamp((pow(texture2D(tLight, vUv).r, 0.4545) - 0.12) / 0.6, 0.0, 1.0)); col = mix(sh[f], lit[f], l); }
+  // 2. the hairs, big ones first so the fine ones lie on top
+  bursts(col, p, 34.5, 17.0, 99.0, 71.0); bursts(col, p, 17.0, 10.0, 17.0, 53.0); bursts(col, p, 10.0, 6.0, 10.0, 37.0); bursts(col, p, 6.0, 0.0, 6.0, 19.0);
+  // 3. the things that must read: the same brush, very small, so the colour sits solid and the edge stays a line
+  vec4 here = texture2D(tDetail, vUv); col = mix(col, here.rgb, here.a);
+  for (int layer = 0; layer < 2; layer++) { float off = float(layer) * 0.5, cell = 5.0; vec2 g = p / cell + off, b0 = floor(g);
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { vec2 id2 = b0 + vec2(float(dx), float(dy)), r = h22(id2 + 7.0 + off * 91.0 + seed), c = (id2 + r - off) * cell;
+      if (distance(p, c) > cell) continue; vec4 dcol = texture2D(tDetail, c / RES); if (dcol.a < 0.8) continue;
+      if (here.a > 0.8 && distance(here.rgb, dcol.rgb) > 0.3) continue; // do not grow over the next detail: eyes stay eyes
+      float key = dot(id2, vec2(12.9898, 78.233)) + off * 3.0, hi = floor(r.y * 4.999); vec3 hc = clamp(hue(dcol.rgb, (hi - 2.0) * 0.131) * (mod(hi, 2.0) > 0.5 ? 1.07 : 0.97), 0.0, 1.0);
+      for (int i = 0; i < 5; i++) { float fi = float(i), a = h11(key + fi * 1.37) * 6.2832, L = (1.5 + 3.5 * h11(key + fi * 2.71 + 5.0)) * (here.a > 0.8 ? 1.0 : 0.45);
+        float d = seg(p, c, vec2(cos(a), sin(a)), L); col = mix(col, hc, 0.8 * (1.0 - smoothstep(0.35 - px * 0.5, 0.35 + px * 0.5, d))); } } }
+  float v = smoothstep(280.0, 800.0, distance(p, RES * 0.5)); col = mix(col, vec3(0.0, 0.024, 0.031), v * 0.75);
+  gl_FragColor = vec4(col, 1.0); }` });
+const quad = new THREE.Mesh(quadGeo, burstMat), quadScene = new THREE.Scene(); quadScene.add(quad); quad.frustumCulled = false;
+const BLACK = new THREE.Color(0x000000);
+function setMats(fn) { scene.traverse(o => { if (o.isMesh) fn(o); }); }
 function frame() {
-  setCam(); ctx.setTransform(SS, 0, 0, SS, 0, 0);
-  const cw = mode === 'D' ? QCW : mode === 'A' ? 5 : mode === 'B' ? 9 : 6, ch = mode === 'B' ? 15 : cw, gw = Math.ceil(W / cw), gh = Math.ceil(H / ch);
-  if (small.width !== gw || small.height !== gh) { small.width = gw; small.height = gh; renderer.setSize(gw, gh, false); }
-  let px = null; if (mode !== 'D') { renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, gw, gh); px = sctx.getImageData(0, 0, gw, gh).data; }
-  ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.fillStyle = INK.bg; ctx.fillRect(0, 0, W, H);
-  const boil = Math.floor(T * tune.boil_rate); // 0: the hairs hold still, only what really moves is redrawn
-  if (mode === 'B') { ctx.font = 'bold 15px "DejaVu Sans Mono","Menlo","Consolas",monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; }
-  if (mode === 'D') { // hairs first, no grid. Volume is shown by the temperature and tint of each thing's own colour, not by darkening it
-    lamp.shadow.needsUpdate = true; const lightPx = pass(true), idPx = pass(false), depPx = depthPass(); let z0 = 255, z1 = 0; for (let i = 0; i < depPx.length; i += 4) { const v = depPx[i]; if (v > 252) continue; if (v < z0) z0 = v; if (v > z1) z1 = v; }
-    const at = (x, y) => (Math.min(gh - 1, Math.max(0, y)) * gw + Math.min(gw - 1, Math.max(0, x))) * 4;
-    // the size of the brush: it follows distance, shrinks on the things you work on, and shrinks a little where a form turns into shade
-    const fam = (x, y) => { const i = at(x, y); return idPx[i + 2] > 128 ? -1 : Math.round((idPx[i] - 16) / 32); };
-    const lit = (x, y) => { const i = at(x, y); { if (idPx[i + 1] > 128) return 1; const v = Math.min(1, Math.max(0, (lightPx[i] / 255 - 0.12) / 0.6)); return v * v * (3 - 2 * v); } };
-    // the size of the brush. Background fills: small near, big far. Inside one shape: big in the middle, small toward its edge, so the block looks round
-    const isBg = i => Math.abs(((idPx[i] - 16) % 32) - 8) < 4, DE = new Float32Array(gw * gh);
-    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const i = at(x, y), f = fam(x, y), b = isBg(i), dz = depPx[i]; let e = f < 0;
-      if (!e) for (const [ox, oy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) { const j = at(x + ox, y + oy); if (fam(x + ox, y + oy) !== f || isBg(j) !== b || Math.abs(depPx[j] - dz) > 5) { e = true; break; } }
-      DE[y * gw + x] = e ? 0 : 999; }
-    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const o = y * gw + x; let v = DE[o]; if (x) v = Math.min(v, DE[o - 1] + 1); if (y) { v = Math.min(v, DE[o - gw] + 1); if (x) v = Math.min(v, DE[o - gw - 1] + 1.4); if (x < gw - 1) v = Math.min(v, DE[o - gw + 1] + 1.4); } DE[o] = v; }
-    for (let y = gh - 1; y >= 0; y--) for (let x = gw - 1; x >= 0; x--) { const o = y * gw + x; let v = DE[o]; if (x < gw - 1) v = Math.min(v, DE[o + 1] + 1); if (y < gh - 1) { v = Math.min(v, DE[o + gw] + 1); if (x) v = Math.min(v, DE[o + gw - 1] + 1.4); if (x < gw - 1) v = Math.min(v, DE[o + gw + 1] + 1.4); } DE[o] = v; }
-    const ksz = (x, y) => { const i = at(x, y), dE = DE[i >> 2], z = Math.min(1, Math.max(0, (depPx[i] - z0) / Math.max(1, z1 - z0)));
-      if (isBg(i)) { const kc = 0.4 + 1.5 * Math.pow(z, 0.8); return 0.35 + (kc - 0.35) * Math.min(1, dE * cw / 30); }
-      const e = Math.min(1, dE * cw / 60), sm = e * e * (3 - 2 * e); return 0.28 + 1.75 * sm; };
-    let rs = 99 + boil * 7919; const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; };
-    const big = {}, fineP = {}, key = (f, t) => (f * STEPS + Math.min(STEPS - 1, Math.floor(t * STEPS))) * 5 + Math.floor(rnd() * 5), STEP = 11;
-    // 1. lay the base colour: flat, soft, the thing's own colour at its temperature
-    if (baseC.width !== gw) { baseC.width = gw; baseC.height = gh; } const img = bctx.createImageData(gw, gh), bd = img.data, bg = [5, 19, 23];
-    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const f = fam(x, y), o = (y * gw + x) * 4; let c = bg;
-      if (f >= 0) { const t = lit(x, y) * (STEPS - 1), a = BASE[f * STEPS + Math.floor(t)], b = BASE[f * STEPS + Math.min(STEPS - 1, Math.floor(t) + 1)], u = t - Math.floor(t); c = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]; }
-      bd[o] = c[0]; bd[o + 1] = c[1]; bd[o + 2] = c[2]; bd[o + 3] = 255; }
-    bctx.putImageData(img, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(baseC, 0, 0, gw, gh, 0, 0, gw * cw, gh * cw);
-    // 2. the hairs on top, their hues spread over 30 degrees round the base
-    if (!window.PTS) { window.PTS = []; window.PTS2 = []; for (let Y = -6; Y < H + 6; Y += 6) for (let X = -6; X < W + 6; X += 6) PTS2.push([X + vr() * 9, Y + vr() * 9]); for (let Y = -STEP; Y < H + STEP; Y += STEP) for (let X = -STEP; X < W + STEP; X += STEP) PTS.push([X + vr() * STEP * 1.5, Y + vr() * STEP * 1.5]); }
-    for (const set of [PTS, PTS2]) for (const [jx, jy] of set) {
-      const cx = Math.min(gw - 1, Math.max(0, Math.floor(jx / cw))), cy = Math.min(gh - 1, Math.max(0, Math.floor(jy / cw))), f = fam(cx, cy); if (f < 0) continue;
-      const kz = ksz(cx, cy); if (set === PTS2 && kz > 0.8) continue; // small marks need more of them to cover
-      const t = lit(cx, cy), k = key(f, t), F = FAMS[f], sp = 18 * F.size * kz;
-      ctx.globalAlpha = 0.22; ctx.drawImage(RAMPSPR[k][(cx + cy + boil) % 3], jx - sp / 2, jy - sp / 2, sp, sp);
-      const P = big[k] || (big[k] = new Path2D()), n = F.hairs + 4;
-      for (let h = 0; h < n; h++) { const a = rnd() * 6.283, len = 17 * F.size * kz * (0.35 + 0.65 * rnd()); P.moveTo(jx, jy); P.lineTo(jx + Math.cos(a) * len, jy + Math.sin(a) * len); }
-    }
-    ctx.globalAlpha = 1; ctx.lineCap = 'round'; ctx.lineWidth = 0.75;
-    for (const k in big) { ctx.strokeStyle = RAMPCOL[k](0.92); ctx.stroke(big[k]); }
-    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { // edges and small things, in tight little bursts
-      const f = fam(x, y); if (f < 0) continue; const t = lit(x, y), F = FAMS[f];
-      const edge = f !== fam(x + 1, y) || f !== fam(x, y + 1) || f !== fam(x - 1, y) || f !== fam(x, y - 1) || Math.abs(t - lit(x + 1, y)) + Math.abs(t - lit(x, y + 1)) > 0.2 || F.always;
-      if (!edge) continue; const k = key(f, t), X = x * cw + cw / 2 + (hash(x, y) - 0.5) * 3, Y = y * cw + cw / 2 + (hash(y, x) - 0.5) * 3;
-      if ((x + y) & 1) continue; ctx.globalAlpha = 0.5; ctx.drawImage(RAMPSPR[k][(x + boil) % 3], X - 3, Y - 3, 6, 6); ctx.globalAlpha = 1;
-      const P = fineP[k] || (fineP[k] = new Path2D());
-      for (let h = 0; h < 6; h++) { const a = rnd() * 6.283, len = 2 + rnd() * 5; P.moveTo(X, Y); P.lineTo(X + Math.cos(a) * len, Y + Math.sin(a) * len); }
-    }
-    ctx.lineWidth = 0.7; for (const k in fineP) { ctx.strokeStyle = RAMPCOL[k](0.92); ctx.stroke(fineP[k]); }
-    drawDetail(rnd);
-  } else
-  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
-    const i = (y * gw + x) * 4, r = px[i], g = px[i + 1], b = px[i + 2], L = Math.pow(Math.max(r, g, b) / 255, 0.8); if (L < 0.035) continue;
-    let ink = inkOf(r, g, b); const X = x * cw + cw / 2, Y = y * ch + ch / 2, h = hash(x, y);
-    if (mode === 'A') { // one bit: a dot is there or it is not; the dot is a burst of hairs
-      if (L * 64 <= BAYER[(y & 7) * 8 + (x & 7)] + 0.5) continue; const s = 9; ctx.drawImage(SPR[ink][(x + y + boil) % 3], X - s / 2, Y - s / 2, s, s);
-    } else if (mode === 'B') { // a character grid; behind each character, a faint burst that glows like phosphor
-      if (ink === 'cream' && L < 0.3) ink = 'teal'; const s = 6 + L * 18; ctx.globalAlpha = 0.28; ctx.drawImage(SPR[ink][(x + boil) % 3], X - s / 2, Y - s / 2, s, s); ctx.globalAlpha = 1;
-      ctx.fillStyle = `rgb(${INK[ink].join(',')})`; ctx.fillText(RAMP[Math.min(RAMP.length - 1, Math.floor(L * RAMP.length))], X, Y);
-    } else { // halftone: every cell has a burst, and its size is the tone; lit is cream, shadow is teal
-      if (ink === 'cream' && L < 0.3) ink = 'teal'; const s = cw * (0.5 + 1.75 * L); ctx.drawImage(SPR[ink][(x * 3 + y + boil) % 3], X - s / 2 + (h - 0.5) * 2.4, Y - s / 2 + (hash(y, x) - 0.5) * 2.4, s, s);
-    }
-  }
-  // phosphor bloom, scanlines for the character mode, vignette
-  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = mode === 'B' ? 0.5 : mode === 'D' ? 0 : 0.28; ctx.filter = 'blur(7px)'; ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  if (mode === 'B') { ctx.fillStyle = 'rgba(0,0,0,0.22)'; for (let y = 0; y < H; y += 3) ctx.fillRect(0, y, W, 1); }
-  const v = ctx.createRadialGradient(W / 2, H / 2, 280, W / 2, H / 2, 800); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,6,8,0.75)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  setCam(); const focus = Math.max(0.05, cam.position.distanceTo(V0.set(...camLook)));
+  // light: every surface white, with cast shadows
+  renderer.shadowMap.needsUpdate = true; scene.background = BLACK; scene.overrideMaterial = whiteLit; setMats(o => { o.visible = !o.userData.off; }); renderer.setRenderTarget(tLight); renderer.render(scene, cam); scene.overrideMaterial = null;
+  // colour family of each fill (the details are left out: they are drawn on their own)
+  scene.background = null; renderer.setClearColor(0x000000, 0); setMats(o => { o.material = o.userData.id; o.visible = !o.userData.off && !o.userData.dm; }); renderer.setRenderTarget(tId); renderer.render(scene, cam);
+  // depth, as far as it matters for the size of the brush
+  depthMat.uniforms.d0.value = focus * 0.45; depthMat.uniforms.d1.value = focus * 2.6; scene.overrideMaterial = depthMat; renderer.setClearColor(0xffffff, 1); renderer.setRenderTarget(tDepth); renderer.render(scene, cam); scene.overrideMaterial = null;
+  // details
+  LV.copy(LDIR).transformDirection(cam.matrixWorldInverse); renderer.setClearColor(0x000000, 0); setMats(o => { o.material = o.userData.dm || depthOnly; o.visible = !o.userData.off; }); renderer.setRenderTarget(tDetail); renderer.render(scene, cam);
+  setMats(o => { o.material = o.userData.lit; }); scene.background = BLACK;
+  quad.material = burstMat; renderer.setRenderTarget(tBurst); renderer.render(quadScene, quadCam);
+  finalMat.uniforms.seed.value = Math.floor(T * tune.boil_rate) * 7.31; finalMat.uniforms.px.value = 1 / SS; quad.material = finalMat; renderer.setRenderTarget(null); renderer.render(quadScene, quadCam);
 }
 // ================= the game =================
 const STEP = 1 / 60, events = [], keys = {};
@@ -341,7 +303,7 @@ const FONT = '"Noto Serif CJK SC","Songti SC","STSong","PingFang SC","Microsoft 
 function glint(p, ph) { if (!p) return; const k = 0.6 + 0.4 * Math.sin(s.t * 4 + ph), L = 13 * k; octx.strokeStyle = `rgba(255,214,90,${0.55 + 0.45 * k})`; octx.lineWidth = 1.6; octx.beginPath(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 4 + s.t * 0.6, l = i % 2 ? L * 0.55 : L; octx.moveTo(p[0] - Math.cos(a) * l, p[1] - Math.sin(a) * l); octx.lineTo(p[0] + Math.cos(a) * l, p[1] + Math.sin(a) * l); } octx.stroke(); }
 function words(t, x, y, size, a) { octx.font = `${size}px ${FONT}`; octx.textAlign = 'center'; octx.textBaseline = 'middle'; octx.lineWidth = 5; octx.strokeStyle = `rgba(6,14,24,${0.8 * a})`; octx.strokeText(t, x, y); octx.fillStyle = `rgba(255,243,214,${a})`; octx.fillText(t, x, y); }
 function drawUI() {
-  octx.setTransform(SS, 0, 0, SS, 0, 0); octx.globalAlpha = 1; octx.drawImage(worldC, 0, 0, W, H);
+  octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, out.width, out.height); octx.setTransform(SS, 0, 0, SS, 0, 0); octx.globalAlpha = 1;
   if (sceneName === 'title') { octx.fillStyle = 'rgba(6,12,26,0.55)'; octx.fillRect(0, 0, W, H); words('进去修', W / 2, 270, 92, 1); words('一块停了的表，和一个到不了的地方', W / 2, 370, 28, 0.9); words('点一下开始', W / 2, 520, 26, 0.6 + 0.4 * Math.sin(s.t * 3)); return; }
   if (sceneName === 'results') { octx.fillStyle = 'rgba(6,12,26,0.6)'; octx.fillRect(0, 0, W, H); words('表走了，他也回来了。', W / 2, 300, 56, 1); words(`用了 ${events.filter(e => e.n.startsWith('hint')).length} 次提示`, W / 2, 390, 26, 0.85); words('点一下再来一次', W / 2, 520, 26, 0.6 + 0.4 * Math.sin(s.t * 3)); return; }
   camNow();
@@ -356,17 +318,18 @@ function drawUI() {
   octx.strokeStyle = '#141a33'; octx.lineWidth = 11; octx.lineCap = 'round'; octx.beginPath(); octx.moveTo(k.x - Math.cos(ang) * k.r * 0.7, k.y - Math.sin(ang) * k.r * 0.7); octx.lineTo(k.x + Math.cos(ang) * k.r * 0.7, k.y + Math.sin(ang) * k.r * 0.7); octx.stroke();
   words(depth < 0.5 ? '绕着拧 · 进表里' : '反着拧 · 回店里', k.x, k.y - k.r - 30, 17, 0.9);
   words('滚轮 / A D 也行　H 提示', 150, 694, 16, 0.6);
-  if (showCost && costs.length) words(`重画一次 ${Math.round(costs[costs.length - 1])} 毫秒 · 清晰度 ${SS}`, 190, 30, 16, 0.8);
+  if (showCost) words(`每秒 ${fps} 帧 · 清晰度 ${SS}`, 150, 30, 16, 0.8);
   if (s.msgT > 0) words(s.msg, W / 2, 648, 30, Math.min(1, s.msgT * 2));
 }
 // ---- the loop: the world steps 60 times a second; the picture is repainted like stop motion ----
 function sig() { return [sceneName, depth.toFixed(4), s.lumps.map(l => l.toFixed(2)), s.spring > 0, s.u.toFixed(4), s.placed, s.holding, s.tw.x.toFixed(2), s.tw.z.toFixed(2), s.melt.toFixed(3), s.jam > 0, depth < 0.45, s.clock.toFixed(1), QCW].join('|'); }
-function loop(ts) { const dt = Math.min(0.1, (ts - prevTs) / 1000 || 0); prevTs = ts; acc += dt; while (acc >= STEP) { update(STEP); acc -= STEP; }
+let fps = 0, fpsN = 0, fpsT = 0;
+function loop(ts) { fpsN++; if (ts - fpsT > 500) { fps = Math.round(fpsN * 1000 / (ts - fpsT)); fpsN = 0; fpsT = ts; if (showCost) dirty = true; } const dt = Math.min(0.1, (ts - prevTs) / 1000 || 0); prevTs = ts; acc += dt; while (acc >= STEP) { update(STEP); acc -= STEP; }
   const g = sig(); if (g !== lastSig) { lastSig = g; dirty = true; }
   const since = ts - lastR; if ((dirty && since >= 1000 / tune.render_fps) || (tune.idle_fps > 0 && since >= 1000 / tune.idle_fps)) renderWorld(ts);
   drawUI(); requestAnimationFrame(loop); }
-function fit() { const r = out.getBoundingClientRect(), want = Math.min(Number(Q.get('ss')) || 2.5, Math.max(1, (r.width || W) * (window.devicePixelRatio || 1) / W)), v = Math.round(want * 4) / 4; if (v === SS && out.width === W * SS) return;
-  SS = v; for (const c of [out, worldC]) { c.width = W * SS; c.height = H * SS; } detailR.setSize(W * SS, H * SS, false); dirty = true; lastR = -1e9; }
+function fit() { const r = out.getBoundingClientRect(), want = Math.min(Number(Q.get('ss')) || 2, Math.max(1, (r.width || W) * (window.devicePixelRatio || 1) / W)), v = Math.round(want * 4) / 4; if (v === SS && tId.width === W * SS) return;
+  SS = v; out.width = W * SS; out.height = H * SS; renderer.setSize(W * SS, H * SS, false); for (const t of [tId, tDetail]) t.setSize(W * SS, H * SS); for (const t of [tLight, tDepth]) t.setSize(W, H); dirty = true; lastR = -1e9; }
 addEventListener('resize', fit); fit();
 window.game = { get ss() { return SS; }, get scene() { return sceneName; }, state: s, events, press, at, get depth() { return depth; }, set depth(v) { depth = v; }, get quality() { return QCW; }, get cost() { return costs.slice(); },
   step(n) { for (let i = 0; i < (n || 1); i++) update(STEP); }, render() { renderWorld(performance.now()); drawUI(); } };
