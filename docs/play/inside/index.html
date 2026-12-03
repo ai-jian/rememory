@@ -179,7 +179,7 @@ function frame() {
   if (small.width !== gw || small.height !== gh) { small.width = gw; small.height = gh; renderer.setSize(gw, gh, false); }
   let px = null; if (mode !== 'D') { renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, gw, gh); px = sctx.getImageData(0, 0, gw, gh).data; }
   ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.fillStyle = INK.bg; ctx.fillRect(0, 0, W, H);
-  const boil = Math.floor(T * 5);
+  const boil = Math.floor(T * tune.boil_rate); // 0: the hairs hold still, only what really moves is redrawn
   if (mode === 'B') { ctx.font = 'bold 15px "DejaVu Sans Mono","Menlo","Consolas",monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; }
   if (mode === 'D') { // hairs first, no grid. Volume is shown by the temperature and tint of each thing's own colour, not by darkening it
     lamp.shadow.needsUpdate = true; const lightPx = pass(true), idPx = pass(false), depPx = depthPass(); let z0 = 255, z1 = 0; for (let i = 0; i < depPx.length; i += 4) { const v = depPx[i]; if (v > 252) continue; if (v < z0) z0 = v; if (v > z1) z1 = v; }
@@ -293,7 +293,8 @@ out.addEventListener('pointerdown', e => { out.setPointerCapture(e.pointerId); d
 out.addEventListener('pointermove', e => move(...P(e)));
 addEventListener('pointerup', up); addEventListener('pointercancel', up);
 addEventListener('wheel', e => { if (sceneName === 'play') depth = Math.max(0, Math.min(1, depth + e.deltaY * tune.wheel_turn)); e.preventDefault(); }, { passive: false });
-function press(k) { k = k.toLowerCase(); if (k === 'h' && sceneName === 'play') { s.hintLv = Math.min(2, s.hintLv + 1); say(hint(s.hintLv), 7); ev('hint' + s.hintLv); } if ((k === 'enter' || k === ' ') && sceneName !== 'play') down(0, 0); }
+let showCost = false;
+function press(k) { k = k.toLowerCase(); if (k === 'f') showCost = !showCost; if (k === 'h' && sceneName === 'play') { s.hintLv = Math.min(2, s.hintLv + 1); say(hint(s.hintLv), 7); ev('hint' + s.hintLv); } if ((k === 'enter' || k === ' ') && sceneName !== 'play') down(0, 0); }
 addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (!e.repeat) press(e.key); }); addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 // ---- what to do next, said plainly; the second ask says more ----
 function hint(lv) {
@@ -355,6 +356,7 @@ function drawUI() {
   octx.strokeStyle = '#141a33'; octx.lineWidth = 11; octx.lineCap = 'round'; octx.beginPath(); octx.moveTo(k.x - Math.cos(ang) * k.r * 0.7, k.y - Math.sin(ang) * k.r * 0.7); octx.lineTo(k.x + Math.cos(ang) * k.r * 0.7, k.y + Math.sin(ang) * k.r * 0.7); octx.stroke();
   words(depth < 0.5 ? '绕着拧 · 进表里' : '反着拧 · 回店里', k.x, k.y - k.r - 30, 17, 0.9);
   words('滚轮 / A D 也行　H 提示', 150, 694, 16, 0.6);
+  if (showCost && costs.length) words(`重画一次 ${Math.round(costs[costs.length - 1])} 毫秒 · 清晰度 ${SS}`, 190, 30, 16, 0.8);
   if (s.msgT > 0) words(s.msg, W / 2, 648, 30, Math.min(1, s.msgT * 2));
 }
 // ---- the loop: the world steps 60 times a second; the picture is repainted like stop motion ----
