@@ -108,6 +108,16 @@ the colour looks dense, the edge is a line, and up close it is still hair.
 - Details must be big enough on screen to read. If they are not, move the camera
   or thicken the part; do not rely on the viewer zooming.
 
+### 4b. On a web page, draw at the screen's own pixels
+
+A still looked right and the same picture in a page looked coarse and blurry
+(2026-12-03). Cause: a fixed 1280×720 canvas stretched by the browser to a
+bigger or high-density screen. Fine hairs do not survive stretching. Size the
+canvas to CSS size × `devicePixelRatio` and scale the drawing, as
+`prototypes/rememory-inside-fuzz-2026-12-03/index.html` does (`fit()`, `SS`).
+`references/look-lab.html` does not do this yet. When a machine is slow, repaint
+less often; never make the picture coarser to save time.
+
 ### 5. Things that were tried and rejected
 
 Do not bring these back without asking:

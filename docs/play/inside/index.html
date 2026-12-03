@@ -16,6 +16,7 @@ const Q = new URLSearchParams(location.search);
 let mode = 'D', depth = 0, mx = 0, my = 0, T = 0, QCW = Number(Q.get('q')) || 3;
 const tune = new Proxy({}, { get: (_, k) => { const v = window.CONFIG[k]; return v && typeof v === 'object' ? v.value : v; } });
 const out = document.getElementById('out'), octx = out.getContext('2d'), W = 1280, H = 720;
+let SS = 1; // how many real screen pixels one picture unit is. The picture is drawn at the screen's own pixels: a stretched canvas turns fine hairs to mush
 const worldC = document.createElement('canvas'); worldC.width = W; worldC.height = H; const ctx = worldC.getContext('2d'); // the styled world is drawn here, a few times a second; the screen copies it every frame
 // ---- inks: warm light against cool shadow, on a near-black ground ----
 const INK = { bg: '#051317', cream: [246, 232, 190], teal: [58, 150, 150], red: [240, 78, 44], gold: [255, 196, 46] };
@@ -147,7 +148,7 @@ function drawDetail(rnd) { // the things that must read. Same brush, only very s
   LV.copy(LDIR).transformDirection(cam.matrixWorldInverse);
   scene.background = null; scene.traverse(o => { if (o.isMesh) o.material = o.userData.dm || depthOnly; });
   detailR.render(scene, cam); scene.traverse(o => { if (o.isMesh) o.material = o.userData.lit; }); scene.background = new THREE.Color(0x000000);
-  dctx.clearRect(0, 0, W, H); dctx.drawImage(detailR.domElement, 0, 0); ctx.drawImage(dc, 0, 0);
+  dctx.clearRect(0, 0, W, H); dctx.drawImage(detailR.domElement, 0, 0, W, H); ctx.drawImage(detailR.domElement, 0, 0, W, H);
   const d = dctx.getImageData(0, 0, W, H).data, G = 3; ctx.lineCap = 'round'; ctx.lineWidth = 0.7;
   for (let y = 1; y < H; y += G) for (let x = 1; x < W; x += G) {
     const X = Math.min(W - 1, x + (rnd() * G | 0)), Y = Math.min(H - 1, y + (rnd() * G | 0)), i = (Y * W + X) * 4; if (d[i + 3] < 200) continue;
@@ -173,7 +174,7 @@ const RAMP = ' .·:;!+=ixoOX#&@';
 const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >> 13)) * 1274126177 | 0; return ((h ^ (h >> 16)) >>> 0) / 4294967296; };
 function inkOf(r, g, b) { if (r > 60 && r > 1.5 * b && g > 0.55 * r && g < 0.95 * r) return 'gold'; if (r > 40 && r > 1.9 * g) return 'red'; return 'cream'; }
 function frame() {
-  setCam();
+  setCam(); ctx.setTransform(SS, 0, 0, SS, 0, 0);
   const cw = mode === 'D' ? QCW : mode === 'A' ? 5 : mode === 'B' ? 9 : 6, ch = mode === 'B' ? 15 : cw, gw = Math.ceil(W / cw), gh = Math.ceil(H / ch);
   if (small.width !== gw || small.height !== gh) { small.width = gw; small.height = gh; renderer.setSize(gw, gh, false); }
   let px = null; if (mode !== 'D') { renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, gw, gh); px = sctx.getImageData(0, 0, gw, gh).data; }
@@ -333,13 +334,13 @@ function applyScene() {
   scene.traverse(o => { if (o.isMesh) o.visible = !o.userData.off; });
 }
 function renderWorld(ts) { const t0 = performance.now(); T = s.t; applyScene(); frame(); lastR = ts; dirty = false; costs.push(performance.now() - t0); if (costs.length > 3) costs.shift();
-  if (costs.length === 3 && Math.min(...costs) > 150 && QCW < 5 && !Q.get('q')) { QCW++; costs = []; } } // a slow machine gets a coarser base, not a slide show
+}
 // ---- what sits on top of the picture: the screw, the glints, the words ----
 const FONT = '"Noto Serif CJK SC","Songti SC","STSong","PingFang SC","Microsoft YaHei",serif';
 function glint(p, ph) { if (!p) return; const k = 0.6 + 0.4 * Math.sin(s.t * 4 + ph), L = 13 * k; octx.strokeStyle = `rgba(255,214,90,${0.55 + 0.45 * k})`; octx.lineWidth = 1.6; octx.beginPath(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 4 + s.t * 0.6, l = i % 2 ? L * 0.55 : L; octx.moveTo(p[0] - Math.cos(a) * l, p[1] - Math.sin(a) * l); octx.lineTo(p[0] + Math.cos(a) * l, p[1] + Math.sin(a) * l); } octx.stroke(); }
 function words(t, x, y, size, a) { octx.font = `${size}px ${FONT}`; octx.textAlign = 'center'; octx.textBaseline = 'middle'; octx.lineWidth = 5; octx.strokeStyle = `rgba(6,14,24,${0.8 * a})`; octx.strokeText(t, x, y); octx.fillStyle = `rgba(255,243,214,${a})`; octx.fillText(t, x, y); }
 function drawUI() {
-  octx.globalAlpha = 1; octx.drawImage(worldC, 0, 0);
+  octx.setTransform(SS, 0, 0, SS, 0, 0); octx.globalAlpha = 1; octx.drawImage(worldC, 0, 0, W, H);
   if (sceneName === 'title') { octx.fillStyle = 'rgba(6,12,26,0.55)'; octx.fillRect(0, 0, W, H); words('进去修', W / 2, 270, 92, 1); words('一块停了的表，和一个到不了的地方', W / 2, 370, 28, 0.9); words('点一下开始', W / 2, 520, 26, 0.6 + 0.4 * Math.sin(s.t * 3)); return; }
   if (sceneName === 'results') { octx.fillStyle = 'rgba(6,12,26,0.6)'; octx.fillRect(0, 0, W, H); words('表走了，他也回来了。', W / 2, 300, 56, 1); words(`用了 ${events.filter(e => e.n.startsWith('hint')).length} 次提示`, W / 2, 390, 26, 0.85); words('点一下再来一次', W / 2, 520, 26, 0.6 + 0.4 * Math.sin(s.t * 3)); return; }
   camNow();
@@ -362,7 +363,10 @@ function loop(ts) { const dt = Math.min(0.1, (ts - prevTs) / 1000 || 0); prevTs 
   const g = sig(); if (g !== lastSig) { lastSig = g; dirty = true; }
   const since = ts - lastR; if ((dirty && since >= 1000 / tune.render_fps) || (tune.idle_fps > 0 && since >= 1000 / tune.idle_fps)) renderWorld(ts);
   drawUI(); requestAnimationFrame(loop); }
-window.game = { get scene() { return sceneName; }, state: s, events, press, at, get depth() { return depth; }, set depth(v) { depth = v; }, get quality() { return QCW; }, get cost() { return costs.slice(); },
+function fit() { const r = out.getBoundingClientRect(), want = Math.min(Number(Q.get('ss')) || 2.5, Math.max(1, (r.width || W) * (window.devicePixelRatio || 1) / W)), v = Math.round(want * 4) / 4; if (v === SS && out.width === W * SS) return;
+  SS = v; for (const c of [out, worldC]) { c.width = W * SS; c.height = H * SS; } detailR.setSize(W * SS, H * SS, false); dirty = true; lastR = -1e9; }
+addEventListener('resize', fit); fit();
+window.game = { get ss() { return SS; }, get scene() { return sceneName; }, state: s, events, press, at, get depth() { return depth; }, set depth(v) { depth = v; }, get quality() { return QCW; }, get cost() { return costs.slice(); },
   step(n) { for (let i = 0; i < (n || 1); i++) update(STEP); }, render() { renderWorld(performance.now()); drawUI(); } };
 if (Q.get('manual') === '1') { renderWorld(0); drawUI(); } else requestAnimationFrame(loop);
 </script></body></html>
