@@ -117,33 +117,33 @@ const clamp01 = t => t < 0 ? 0 : t > 1 ? 1 : t;
 const smooth = t => { t = clamp01(t); return t * t * (3 - 2 * t); };
 let vs = 20261203; // the look's own random stream: never gameplay
 function vr() { vs = (Math.imul(vs, 1664525) + 1013904223) >>> 0; return vs / 4294967296; }
-const SP = 64, sprites = {};
+const sprites = {}, fine = {};
 function rgbOf(h, s, l) { // hsl in degrees and percent to [r, g, b]
   h = ((h % 360) + 360) % 360 / 360; s /= 100; l = Math.max(0, Math.min(100, l)) / 100; const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p2 = 2 * l - q;
   const f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p2 + (q - p2) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p2 + (q - p2) * (2 / 3 - t) * 6 : p2; };
   return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
 }
-function makeSprite(key, shade) {
+function makeSprite(key, shade, SP, hairs) {
   const [h, s, l, hs] = PAL[key], t = shade / 3 * (l > 70 ? 0.4 : 0.6), lit = rgbOf(h, s, l + 5), sh = rgbOf(hs, s * 0.85, Math.max(5, l * (l > 70 ? 0.72 : 0.6)));
   const base = lit.map((v, i) => v + (sh[i] - v) * t), col = (k, a) => `rgba(${base.map(v => Math.max(0, Math.min(255, v * k)) | 0).join(',')},${a})`;
   const c = document.createElement('canvas'); c.width = c.height = SP; const g = c.getContext('2d');
   const gr = g.createRadialGradient(SP / 2, SP / 2, 0, SP / 2, SP / 2, SP * 0.36);
   gr.addColorStop(0, col(1, 0.9)); gr.addColorStop(0.55, col(1, 0.55)); gr.addColorStop(1, col(1, 0));
   g.fillStyle = gr; g.fillRect(0, 0, SP, SP); g.lineCap = 'round';
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < hairs; i++) {
     const a = vr() * 6.283, L = SP / 2 * (0.4 + 0.6 * vr());
-    g.strokeStyle = col(0.8 + vr() * 0.45, 0.62); g.lineWidth = 0.8 + vr() * 0.9;
+    g.strokeStyle = col(0.8 + vr() * 0.45, 0.62); g.lineWidth = SP > 40 ? 0.8 + vr() * 0.9 : 0.7 + vr() * 0.6;
     g.beginPath(); g.moveTo(SP / 2, SP / 2); g.lineTo(SP / 2 + Math.cos(a) * L, SP / 2 + Math.sin(a) * L); g.stroke();
   }
   return c;
 }
-for (const k in PAL) { sprites[k] = []; for (let sh = 0; sh < 4; sh++) { sprites[k][sh] = []; for (let v = 0; v < 3; v++) sprites[k][sh][v] = makeSprite(k, sh); } }
+for (const k in PAL) { sprites[k] = []; fine[k] = []; for (let sh = 0; sh < 4; sh++) { sprites[k][sh] = []; fine[k][sh] = []; for (let v = 0; v < 3; v++) { sprites[k][sh][v] = makeSprite(k, sh, 64, 16); fine[k][sh][v] = makeSprite(k, sh, 30, 11); } } }
 let boil = 0; // which of a mark's three drawings shows now
 function tuft(key, x, y, size = 1, shade = 1, id = 0) {
-  const r = tune.hair_size * size; shade = shade < 0 ? 0 : shade > 3 ? 3 : shade | 0; ctx.drawImage(sprites[key][shade][(((id | 0) + boil) % 3 + 3) % 3], x - r, y - r, r * 2, r * 2);
+  const r = tune.hair_size * size; shade = shade < 0 ? 0 : shade > 3 ? 3 : shade | 0; ctx.drawImage((r < 9.5 ? fine : sprites)[key][shade][(((id | 0) + boil) % 3 + 3) % 3], x - r, y - r, r * 2, r * 2);
 }
 function tuftLine(key, x0, y0, x1, y1, size, shade = 1) {
-  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (tune.hair_size * size * 0.45)));
+  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (tune.hair_size * size * 0.4)));
   for (let i = 0; i <= n; i++) tuft(key, lerp(x0, x1, i / n), lerp(y0, y1, i / n), size, shade, i);
 }
 function text(s, x, y, size, c, align = 'center', weight = '') {
@@ -161,10 +161,12 @@ const CREAM = hsl(44, 85, 90), INKC = hsl(195, 70, 7);
 const hc = document.createElement('canvas').getContext('2d');
 const P = f => { const p = new Path2D(); f(p); return p; };
 function gearPath(x, y, r, n) { return P(p => { for (let i = 0; i < n * 2; i++) { const a = i * Math.PI / n, rr = i % 2 ? r : r * 0.72, a2 = a + Math.PI / n * 0.5; p.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); p.lineTo(x + Math.cos(a2) * rr, y + Math.sin(a2) * rr); } p.closePath(); }); }
-function sample(path, bb, step) { // points inside a path, on a jittered grid
+function sample(path, bb, step, rim) { // points inside a path, on a jittered grid; rim: the edge is shaded darkest
   const out = [];
   for (let y = bb[1]; y < bb[1] + bb[3]; y += step) for (let x = bb[0]; x < bb[0] + bb[2]; x += step) {
-    const px = x + vr() * step, py = y + vr() * step; if (hc.isPointInPath(path, px, py)) out.push([px, py, clamp01((py - bb[1]) / bb[3])]);
+    const px = x + vr() * step, py = y + vr() * step; if (!hc.isPointInPath(path, px, py)) continue;
+    const edge = rim && !(hc.isPointInPath(path, px + rim, py) && hc.isPointInPath(path, px - rim, py) && hc.isPointInPath(path, px, py + rim) && hc.isPointInPath(path, px, py - rim));
+    out.push([px, py, edge ? 1.3 : clamp01((py - bb[1]) / bb[3]) * 0.8]);
   }
   return out;
 }
@@ -187,7 +189,7 @@ function addObj(o) { // pairs a shop cloud with an inside cloud, left to left
   }
   delete o.A; delete o.B; objs.push(o); return o;
 }
-const circlePts = (c, r0, r1, step) => sample(P(p => { p.arc(c[0], c[1], r1, 0, 7); if (r0) { p.moveTo(c[0] + r0, c[1]); p.arc(c[0], c[1], r0, 0, 7, true); } }), [c[0] - r1, c[1] - r1, r1 * 2, r1 * 2], step).filter(q => Math.hypot(q[0] - c[0], q[1] - c[1]) >= r0);
+const circlePts = (c, r0, r1, step, rim) => sample(P(p => p.arc(c[0], c[1], r1, 0, 7)), [c[0] - r1, c[1] - r1, r1 * 2, r1 * 2], step, rim).filter(q => Math.hypot(q[0] - c[0], q[1] - c[1]) >= r0);
 const BENCH = P(p => { p.moveTo(0, 418); p.bezierCurveTo(300, 398, 520, 426, 760, 408); p.bezierCurveTo(960, 396, 1120, 420, W, 410); p.lineTo(W, H); p.lineTo(0, H); p.closePath(); });
 const GROUND = P(p => { p.moveTo(0, 590); p.bezierCurveTo(350, 525, 800, 565, W, 492); p.lineTo(W, H); p.lineTo(0, H); p.closePath(); });
 const COAT = P(p => { p.moveTo(92, 440); p.bezierCurveTo(80, 250, 130, 150, 190, 150); p.bezierCurveTo(254, 150, 290, 250, 296, 440); p.closePath(); });
@@ -195,19 +197,19 @@ const HILL = P(p => { p.moveTo(770, 560); p.bezierCurveTo(800, 330, 900, 262, 99
 const SNOWHEAD = P(p => { p.moveTo(128, 172); p.bezierCurveTo(118, 70, 160, 34, 192, 36); p.bezierCurveTo(240, 38, 262, 90, 254, 172); p.bezierCurveTo(215, 196, 165, 194, 128, 172); p.closePath(); });
 const CAP = P(p => { p.moveTo(880, 330); p.bezierCurveTo(900, 250, 960, 232, 992, 234); p.bezierCurveTo(1050, 236, 1090, 270, 1108, 332); p.bezierCurveTo(1040, 300, 950, 352, 880, 330); p.closePath(); });
 const O = {};
-O.coat = addObj({ ks: 'coat', ki: 'hill', zs: 1, zi: 3, A: sample(COAT, [80, 150, 220, 290], 10), B: sample(HILL, [770, 262, 480, 300], 12) });
-O.head = addObj({ ks: 'snow', ki: 'snow', zs: 2, zi: 4, A: sample(SNOWHEAD, [118, 34, 144, 164], 8.5), B: sample(CAP, [880, 232, 230, 122], 9) });
-O.head.human = O.head.s.map((q, k) => { const a = vr() * 6.283, r = Math.sqrt(vr()) * 50; return [190 + Math.cos(a) * r * 0.92, 112 + Math.sin(a) * r, 0]; }); // the head he gets back
-O.bench = addObj({ ks: 'bench', ki: 'snow', zs: 3, zi: 6, A: sample(BENCH, [0, 396, W, 324], 12.5), B: sample(GROUND, [0, 490, W, 230], 12.5) });
-O.mat = addObj({ ks: 'mat', ki: 'gear', zs: 4, zi: 5, A: sample(P(p => p.ellipse(640, 562, 335, 122, 0, 0, 7)), [305, 440, 670, 244], 11), B: sample(gearPath(GEARC[0], GEARC[1], GEARR, 8), [GEARC[0] - GEARR, GEARC[1] - GEARR, GEARR * 2, GEARR * 2], 11) });
+O.coat = addObj({ ks: 'coat', ki: 'hill', zs: 1, zi: 3, szS: 0.36, szI: 1, A: sample(COAT, [80, 150, 220, 290], 5, 5), B: sample(HILL, [770, 262, 480, 300], 12) });
+O.head = addObj({ ks: 'snow', ki: 'snow', zs: 2, zi: 4, szS: 0.32, szI: 0.9, A: sample(SNOWHEAD, [118, 34, 144, 164], 4.5, 4.5), B: sample(CAP, [880, 232, 230, 122], 9) });
+O.head.human = O.head.s.map(() => { const a = vr() * 6.283, r = Math.sqrt(vr()) * 46; return [190 + Math.cos(a) * r * 0.9, 114 + Math.sin(a) * r, 0]; }); // the head he gets back
+O.bench = addObj({ ks: 'bench', ki: 'snow', zs: 3, zi: 6, szS: 1, szI: 1, A: sample(BENCH, [0, 396, W, 324], 12.5), B: sample(GROUND, [0, 490, W, 230], 12.5) });
+O.mat = addObj({ ks: 'mat', ki: 'gear', zs: 4, zi: 5, szS: 0.8, szI: 0.46, A: sample(P(p => p.ellipse(640, 562, 335, 122, 0, 0, 7)), [305, 440, 670, 244], 9), B: sample(gearPath(GEARC[0], GEARC[1], GEARR, 8), [GEARC[0] - GEARR, GEARC[1] - GEARR, GEARR * 2, GEARR * 2], 6.5, 7) });
 O.mat.spin = true;
-O.strap = addObj({ ks: 'strap', ki: 'strap', zs: 5, zi: 7, A: [], B: [] });
-(() => { const o = O.strap; o.uv = []; for (let iu = 0; iu <= 150; iu++) for (let v = -1; v <= 1; v += 0.66) { const u = iu / 150; o.uv.push([u, v + (vr() - 0.5) * 0.3]); } o.n = o.uv.length;
-  for (let k = 0; k < o.n; k++) { o.delay.push(0.25 + 0.5 * vr()); o.ang.push(vr() * 6.283); o.amp.push(0.2 + vr() * 0.5); o.size.push(0.8 + vr() * 0.3); } })();
+O.strap = addObj({ ks: 'strap', ki: 'strap', zs: 5, zi: 7, szS: 0.3, szI: 0.42, A: [], B: [] });
+(() => { const o = O.strap; o.uv = []; for (let iu = 0; iu <= 200; iu++) for (let iv = -3; iv <= 3; iv++) { const u = iu / 200; o.uv.push([u, iv / 3 + (vr() - 0.5) * 0.12, Math.abs(iv) === 3]); } o.n = o.uv.length;
+  for (let k = 0; k < o.n; k++) { o.delay.push(0.25 + 0.5 * vr()); o.ang.push(vr() * 6.283); o.amp.push(0.2 + vr() * 0.5); o.size.push(0.85 + vr() * 0.3); } })();
 O.crack = addObj({ ks: 'crack', ki: 'crack', zs: 6, zi: 8, A: [], B: [] });
-O.caseO = addObj({ ks: 'case', ki: 'halo', zs: 7, zi: 1, A: circlePts(WATCH, 74, 98, 8), B: circlePts(MOON, 80, 104, 8) });
-O.dial = addObj({ ks: 'dial', ki: 'dial', zs: 8, zi: 2, A: circlePts(WATCH, 0, 78, 8.5), B: circlePts(MOON, 0, 84, 8.5) });
-O.crown = addObj({ ks: 'case', ki: 'dim', zs: 9, zi: 2, A: sample(P(p => p.rect(736, 530, 34, 36)), [736, 530, 34, 36], 7), B: sample(P(p => p.ellipse(770, 120, 44, 13, 0, 0, 7)), [726, 107, 88, 26], 8) });
+O.caseO = addObj({ ks: 'case', ki: 'halo', zs: 7, zi: 1, szS: 0.3, szI: 0.6, A: circlePts(WATCH, 74, 98, 4.5, 4.5), B: circlePts(MOON, 80, 104, 6) });
+O.dial = addObj({ ks: 'dial', ki: 'dial', zs: 8, zi: 2, szS: 0.4, szI: 0.46, A: circlePts(WATCH, 0, 76, 4.4), B: circlePts(MOON, 0, 84, 5.2, 5) });
+O.crown = addObj({ ks: 'case', ki: 'dim', zs: 9, zi: 2, szS: 0.26, szI: 0.5, A: sample(P(p => p.roundRect(736, 524, 40, 48, 8)), [736, 524, 40, 48], 3.6, 3.6), B: sample(P(p => p.ellipse(770, 120, 44, 13, 0, 0, 7)), [726, 107, 88, 26], 6) });
 const CLUMPS = [-2.16, -1.37, -0.59].map(a => ({ a, s: [520 + vr() * 240, 470 + vr() * 26] })); // snow he dropped on the mat; inside it jams the gear
 
 // ---- Scenes ------------------------------------------------------------------------------
@@ -270,7 +272,7 @@ function updatePlay(dt) {
       let got = false;
       for (let k = 0; k < 3; k++) if (s.dig[k] < 1) { const c = clumpIn(k); if (near(c[0], c[1], 48)) { s.grab = 'dig' + k; got = true; break; } }
       const w = roadPt(s.walkU, 0);
-      if (!got && near(w[0], w[1] - 40, 70)) say(s.arrived ? '他到了。' : s.blocked ? '他停在裂缝前面，过不去。' : '他站着不动。雪停在半空。这里的时间没在走。');
+      if (!got && near(w[0], w[1] - 50, 70)) say(s.arrived ? '他到了。' : s.blocked ? '他停在裂缝前面，过不去。' : '他站着不动。雪停在半空。这里的时间没在走。');
     }
   }
   if (!ptr.down && s.grab) {
@@ -355,7 +357,7 @@ function ensureBg() { if (!bgShop) { bgShop = makeBg('wall', true); bgInside = m
 function posOf(o, k, d, out) { // where mark k of object o is at depth d, and which side's colour it wears
   const sp = tune.melt_spread, tp = clamp01((d - o.delay[k] * sp) / (1 - sp)), e = tp * tp * (3 - 2 * tp);
   let a, b; const s = state;
-  if (o === O.strap) { const [u, v] = o.uv[k]; a = strapPt(u, v); b = roadPt(u, v); a[2] = b[2] = (v + 1) / 2; }
+  if (o === O.strap) { const [u, v, rimmed] = o.uv[k]; a = strapPt(u, v); b = roadPt(u, v); a[2] = b[2] = rimmed ? 1.3 : (v + 1) / 3; }
   else { a = o.s[k]; b = o.i[k]; }
   let ax = a[0], ay = a[1], bx = b[0], by = b[1];
   if (o === O.head && s.human > 0) { const h = o.human[k], m = smooth(s.human * 1.4 - o.delay[k] * 0.4); ax = lerp(ax, h[0], m); ay = lerp(ay, h[1], m); }
@@ -373,24 +375,30 @@ function drawObj(o, d) {
     posOf(o, k, d, tmp); const tp = tmp[2];
     let key = tp < 0.5 ? o.ks : o.ki;
     if (o === O.head && tp < 0.5 && s.human > 0 && smooth(s.human * 1.4 - o.delay[k] * 0.4) > 0.5) key = o.human[k][1] < 96 ? 'hair' : 'skin';
-    tuft(key, tmp[0], tmp[1], o.size[k] * (1 + 0.45 * Math.sin(Math.PI * tp)), Math.floor(tmp[3] * 3.2 + (o.size[k] - 0.85) * 2.6), k);
+    const e = tp * tp * (3 - 2 * tp), sz = lerp(o.szS || 1, o.szI || 1, e);
+    tuft(key, tmp[0], tmp[1], sz * o.size[k] * (1 + 0.45 * Math.sin(Math.PI * tp)), Math.floor(tmp[3] * 3.2 + (o.size[k] - 0.85) * 2.2), k);
   }
 }
 function centre(d) { const e = smooth((d - 0.12) / 0.76); return [lerp(WATCH[0], MOON[0], e), lerp(WATCH[1], MOON[1], e), lerp(74, 80, e), e]; }
 function drawHands(d) {
   const s = state, [cx, cy, r] = centre(d), m = s.clock % 60, h = s.clock / 60;
   const am = m / 60 * 6.2832 - Math.PI / 2, ah = (h % 12) / 12 * 6.2832 - Math.PI / 2, key = s.running ? 'gold' : 'ink';
-  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832; tuft('ink', cx + Math.cos(a) * r * 0.86, cy + Math.sin(a) * r * 0.86, 0.22, 1, i); }
-  tuftLine('ink', cx, cy, cx + Math.cos(ah) * r * 0.5, cy + Math.sin(ah) * r * 0.5, 0.36);
-  tuftLine(key, cx, cy, cx + Math.cos(am) * r * 0.78, cy + Math.sin(am) * r * 0.78, 0.3);
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832; tuftLine('ink', cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8, cx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9, i % 3 ? 0.12 : 0.18); }
+  tuftLine('ink', cx, cy, cx + Math.cos(ah) * r * 0.5, cy + Math.sin(ah) * r * 0.5, 0.26);
+  tuftLine(key, cx, cy, cx + Math.cos(am) * r * 0.76, cy + Math.sin(am) * r * 0.76, 0.2); tuft('ink', cx, cy, 0.3, 2);
   // the spring: twelve marks round the case, gold while wound
   const lit = Math.ceil(s.spring * 12 - 0.001), rr = lerp(118, 124, centre(d)[3]);
-  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832 - Math.PI / 2; tuft(i < lit ? 'gold' : 'dim', cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, i < lit ? 0.5 : 0.3, 1, i); }
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832 - Math.PI / 2; tuft(i < lit ? 'gold' : 'dim', cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, i < lit ? 0.42 : 0.22, 1, i); }
+}
+function drawFray(d) { // the torn ends of the strap
+  if (d > 0.3) return; ctx.globalAlpha = 1 - d / 0.3; const g = tune.gap_u;
+  for (const sgn of [-1, 1]) for (let j = -3; j <= 3; j++) { const a = strapPt(g + sgn * 0.031, j / 3), b = strapPt(g + sgn * (0.012 + ((j + 7) * 37 % 10) / 900), j / 3 + sgn * 0.12); tuftLine('dial', a[0], a[1], b[0], b[1], 0.1, 1); }
+  ctx.globalAlpha = 1;
 }
 function drawCrack(d) { // in the shop a few dark threads at the rip; inside, a fissure across the road
   const u = tune.gap_u, a = strapPt(u, 0), b = roadPt(u, 0), e = smooth((d - 0.2) / 0.6);
-  const cx = lerp(a[0], b[0], e), cy = lerp(a[1], b[1], e), ang = lerp(a[2], b[2], e) + Math.PI / 2, len = lerp(22, 120, e), wid = lerp(0.3, 0.75, e);
-  for (let i = -6; i <= 6; i++) { const t = i / 6, wob = Math.sin(i * 1.7) * lerp(3, 12, e); tuft('crack', cx + Math.cos(ang) * len * t + Math.cos(ang + 1.57) * wob, cy + Math.sin(ang) * len * t * 0.6 + Math.sin(ang + 1.57) * wob, wid * (1 - Math.abs(t) * 0.5), 2, i + 6); }
+  const cx = lerp(a[0], b[0], e), cy = lerp(a[1], b[1], e), ang = lerp(a[2], b[2], e) + Math.PI / 2, len = lerp(24, 120, e), wid = lerp(0.16, 0.5, e);
+  for (let i = -16; i <= 16; i++) { const t = i / 16, wob = Math.sin(i * 1.7) * lerp(3, 12, e); tuft('crack', cx + Math.cos(ang) * len * t + Math.cos(ang + 1.57) * wob, cy + Math.sin(ang) * len * t * 0.6 + Math.sin(ang + 1.57) * wob, wid * (1 - Math.abs(t) * 0.5), 2, i + 6); }
 }
 function drawTweezers(d, at) { // steel tweezers in the shop; inside, wherever they lie is where they are: a plank
   const s = state, e = smooth((d - 0.15) / 0.7);
@@ -399,38 +407,51 @@ function drawTweezers(d, at) { // steel tweezers in the shop; inside, wherever t
   else if (s.placedU !== null && s.grab !== 'tw') { const p = strapPt(s.placedU, 0), q = roadPt(s.placedU, 0); sx = p[0]; sy = p[1]; sa = p[2]; ix = q[0]; iy = q[1]; ia = q[2]; il = lerp(62, 30, s.placedU); }
   else { sx = s.tw[0]; sy = s.tw[1]; sa = s.tw[2]; ix = sx; iy = 545 + (sy - 430) * 0.58; ia = sa; il = 40; }
   const x = lerp(sx, ix, e), y = lerp(sy, iy, e), a = lerp(sa, ia, e), L = lerp(68, il, e), key = e < 0.5 ? 'steel' : 'plank', c = Math.cos(a), n = Math.sin(a);
-  for (let i = 0; i <= 14; i++) for (const w of [-1, 1]) {
-    const l = (i / 14 * 2 - 1) * L, off = w * lerp(3 + (i / 14) * 9, roadHalf(s.placedU || 0.5) * 0.8, e);
-    tuft(key, x + c * l - n * off, y + n * l + c * off, lerp(0.5, 0.85, e), w < 0 ? 0 : 2, i);
+  for (let i = 0; i <= 44; i++) for (const w of [-1, 1]) { // two prongs joined at one end; inside, the two rails of a plank
+    const t = i / 44, l = (t * 2 - 1) * L, off = w * lerp(1.5 + t * 10, roadHalf(s.placedU || 0.5) * 0.85, e);
+    tuft(key, x + c * l - n * off, y + n * l + c * off, lerp(0.2, 0.3, e), w < 0 ? 0 : 2, i);
+    if (e > 0.5 && i % 6 === 0) tuftLine(key, x + c * l - n * off, y + n * l + c * off, x + c * l + n * off, y + n * l - c * off, 0.26, 1);
   }
 }
+const LUMP = sample(P(p => { p.moveTo(-24, 8); p.bezierCurveTo(-28, -14, -10, -22, 0, -18); p.bezierCurveTo(14, -26, 28, -10, 24, 8); p.bezierCurveTo(10, 16, -12, 16, -24, 8); p.closePath(); }), [-28, -24, 56, 40], 4, 4).map(q => [q[0], q[1], q[2]]);
 function drawClumps(d) {
   const s = state, e = smooth((d - 0.1) / 0.8);
   if (e > 0.6) { ctx.globalAlpha = (e - 0.6) / 0.4; for (let i = 0; i < 8; i++) { const a = i / 8 * 6.2832 + s.gearA; tuft('halo', GEARC[0] + Math.cos(a) * 46, GEARC[1] + Math.sin(a) * 46, 0.9, 3, i); tuft('halo', GEARC[0] + Math.cos(a) * 96, GEARC[1] + Math.sin(a) * 96, 0.55, 3, i); } ctx.globalAlpha = 1; }
   for (let k = 0; k < 3; k++) {
     if (s.dig[k] >= 1) continue; const c = clumpIn(k), a = CLUMPS[k].s, f = s.dig[k];
-    const x = lerp(a[0], c[0], e), y = lerp(a[1], c[1], e) + f * f * 70, size = lerp(0.35, 1.25, e) * (1 - f * 0.6);
+    const x = lerp(a[0], c[0], e), y = lerp(a[1], c[1], e) + f * f * 70, size = lerp(0.45, 1.2, e) * (1 - f * 0.5);
     ctx.globalAlpha = 1 - f * 0.7;
-    for (let i = 0; i < 6; i++) tuft('snow', x + Math.cos(i * 1.05) * 13 * size, y + Math.sin(i * 1.05) * 9 * size, size * 0.8, i % 3, i + k);
+    for (let i = 0; i < LUMP.length; i++) tuft('snow', x + LUMP[i][0] * size, y + LUMP[i][1] * size, 0.26 * Math.max(0.6, size), Math.floor(LUMP[i][2] * 3.2), i + k);
     ctx.globalAlpha = 1;
   }
 }
-function drawPerson(x, y, sc, coat, lamp, bob) { // a small figure: dark legs, a coat, a head, a light in one hand
-  const b = Math.sin(bob) * 2.5 * sc, sw = Math.sin(bob) * 5 * sc;
-  tuft('ink', x - 5 * sc + sw, y - 6 * sc, 0.5 * sc, 2); tuft('ink', x + 5 * sc - sw, y - 6 * sc, 0.5 * sc, 2, 1);
-  tuft(coat, x - 5 * sc, y - 24 * sc + b, 0.8 * sc, 2, 1); tuft(coat, x + 5 * sc, y - 24 * sc + b, 0.8 * sc, 1, 2); tuft(coat, x, y - 38 * sc + b, 0.75 * sc, 0, 3);
-  tuft('skin', x, y - 56 * sc + b, 0.5 * sc, 1, 4); tuft('ink', x, y - 63 * sc + b, 0.5 * sc, 1, 5);
-  const a0 = ctx.globalAlpha;
-  if (lamp) { ctx.globalAlpha = a0 * 0.45; tuft('gold', x + 20 * sc, y - 30 * sc + b, 2.6 * sc, 0, 5); ctx.globalAlpha = a0; }
-  tuft(lamp ? 'gold' : 'dim', x + 20 * sc, y - 30 * sc + b, (lamp ? 0.7 : 0.4) * sc, 0, 4);
+function figure(parts) { // [path, bbox, colour key, leg side] to a cloud of fine marks; origin at the feet, about 110 tall
+  const out = []; for (const [path, bb, key, leg] of parts) for (const q of sample(path, bb, 3.2, 3)) out.push([q[0], q[1], key, q[2], leg || 0]); return out;
 }
+const R4 = (x, y, w, h, r = 3) => [P(p => p.roundRect(x, y, w, h, r)), [x, y, w, h]];
+const FIG = {
+  walker: figure([[...R4(-11, -36, 9, 36), 'ink', -1], [...R4(2, -36, 9, 36), 'ink', 1],
+    [P(p => { p.moveTo(-15, -30); p.lineTo(-12, -84); p.lineTo(12, -84); p.lineTo(15, -30); p.closePath(); }), [-15, -84, 30, 54], 'halo'],
+    [...R4(10, -76, 20, 7), 'halo'], [...R4(-13, -90, 26, 9, 4), 'dial'],
+    [P(p => p.arc(0, -100, 10, 0, 7)), [-10, -110, 20, 20], 'skin'], [P(p => { p.moveTo(-13, -104); p.quadraticCurveTo(0, -124, 13, -104); p.closePath(); }), [-13, -122, 26, 18], 'ink']]),
+  waiter: figure([[P(p => { p.moveTo(-20, 0); p.lineTo(-10, -84); p.lineTo(10, -84); p.lineTo(20, 0); p.closePath(); }), [-20, -84, 40, 84], 'coat'],
+    [...R4(-30, -74, 22, 7), 'coat'], [P(p => p.arc(0, -96, 10, 0, 7)), [-10, -106, 20, 20], 'skin'],
+    [P(p => { p.arc(0, -100, 12, Math.PI, 0); p.closePath(); }), [-12, -112, 24, 12], 'ink'], [P(p => p.arc(0, -114, 6, 0, 7)), [-6, -120, 12, 12], 'ink']]),
+};
+function drawPerson(x, y, sc, kind, lamp, bob) { // lamp: the light in the hand burns gold
+  const f = FIG[kind], sw = Math.sin(bob) * 5, up = Math.abs(Math.sin(bob)) * 2, hand = kind === 'walker' ? [34, -72] : [-34, -70];
+  for (let i = 0; i < f.length; i++) { const q = f[i]; tuft(q[2], x + (q[0] + q[4] * sw) * sc, y + (q[1] - (q[4] ? 0 : up)) * sc, 0.2 * sc, Math.floor(q[3] * 3.2), i); }
+  const hx = x + hand[0] * sc, hy = y + (hand[1] - up) * sc, a0 = ctx.globalAlpha;
+  if (lamp) { ctx.globalAlpha = a0 * 0.4; tuft('gold', hx, hy, 2.4 * sc, 0, 1); ctx.globalAlpha = a0; }
+  for (let i = 0; i < 7; i++) tuft(lamp ? 'gold' : 'dim', hx + Math.cos(i) * 4 * sc, hy + Math.sin(i) * 5 * sc, 0.24 * sc, i % 3, i);
+}
+const GATE = sample(P(p => { p.moveTo(884, 520); p.lineTo(884, 478); p.arc(906, 478, 22, Math.PI, 0); p.lineTo(928, 520); p.closePath(); }), [884, 456, 44, 64], 3.4, 3.4);
 function drawInsideFolk(d) {
   const s = state, al = smooth((d - 0.5) / 0.35); if (al <= 0) return; ctx.globalAlpha = al;
-  // the gate at the foot of the hill, and the one who waits
-  for (let i = 0; i < 7; i++) tuft(s.arrived ? 'gold' : 'ink', 904, 514 - i * 8, 0.75 - i * 0.05, 1, i);
-  drawPerson(950, 524, 0.85, 'coat', s.arrived, 0);
-  const u = s.walkU, p = roadPt(u, 0), sc = lerp(1.9, 0.9, u);
-  drawPerson(p[0], p[1], sc, 'strap', s.running || s.arrived, s.running ? s.t * 9 : 0);
+  for (let i = 0; i < GATE.length; i++) tuft(s.arrived ? 'gold' : 'ink', GATE[i][0], GATE[i][1], 0.22, s.arrived ? Math.floor(GATE[i][2] * 2) : 1, i); // the gate at the foot of the hill
+  drawPerson(966, 534, 0.76, 'waiter', s.arrived, 0);
+  const u = s.walkU, p = roadPt(u, 0), sc = lerp(1.4, 0.8, u);
+  drawPerson(p[0], p[1], sc, 'walker', s.running || s.arrived, s.running ? s.t * 9 : 0);
   ctx.globalAlpha = 1;
 }
 function drawFlakes(d) {
@@ -442,18 +463,19 @@ function drawFlakes(d) {
 function drawFace(d) {
   const s = state, al = 1 - smooth(d / 0.35); if (al <= 0) return; ctx.globalAlpha = al;
   const m = smooth(s.human * 1.4), y = lerp(112, 116, m);
-  tuft('ink', 172, y, 0.22, 1); tuft('ink', 208, y, 0.22, 1, 1);
+  for (let i = 0; i < 4; i++) { tuft('ink', 172 + Math.cos(i * 1.6) * 2, y + Math.sin(i * 1.6) * 2, 0.16, 1, i); tuft('ink', 208 + Math.cos(i * 1.6) * 2, y + Math.sin(i * 1.6) * 2, 0.16, 1, i); }
+  if (m > 0.5) { tuft('coat', 160, y + 14, 0.3, 0); tuft('coat', 220, y + 14, 0.3, 0, 1); }
   ctx.strokeStyle = INKC; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath();
   if (m > 0.5) ctx.arc(190, y + 14, 12, 0.25, Math.PI - 0.25); else { ctx.moveTo(180, y + 22); ctx.lineTo(200, y + 22); }
   ctx.stroke();
-  for (let i = 0; i < 3; i++) tuft('gold', 194, 215 + i * 62, 0.3, 2, i);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) tuft('gold', 194 + Math.cos(j * 1.26) * 4, 215 + i * 62 + Math.sin(j * 1.26) * 4, 0.16, 2, j);
   ctx.globalAlpha = 1;
 }
 function drawKnob(d) {
   const s = state, a = d * tune.turns_to_enter * 6.2832;
-  for (let i = 0; i < 14; i++) { const b = i / 14 * 6.2832; tuft('ink', KNOB[0] + Math.cos(b) * 50, KNOB[1] + Math.sin(b) * 50, 0.8, 2, i); }
-  for (let r = 0; r <= 44; r += 11) { const n = r ? Math.round(r * 0.55) : 1; for (let i = 0; i < n; i++) { const b = a + i / n * 6.2832; tuft('steel', KNOB[0] + Math.cos(b) * r, KNOB[1] + Math.sin(b) * r, 0.62, r > 30 ? 2 : 1, i); } }
-  tuftLine('ink', KNOB[0] - Math.cos(a) * 38, KNOB[1] - Math.sin(a) * 38, KNOB[0] + Math.cos(a) * 38, KNOB[1] + Math.sin(a) * 38, 0.3);
+  for (let i = 0; i < 40; i++) { const b = i / 40 * 6.2832; tuft('ink', KNOB[0] + Math.cos(b) * 50, KNOB[1] + Math.sin(b) * 50, 0.34, 2, i); }
+  for (let r = 0; r <= 45; r += 5) { const n = r ? Math.round(r * 1.3) : 1; for (let i = 0; i < n; i++) { const b = a + i / n * 6.2832; tuft('steel', KNOB[0] + Math.cos(b) * r, KNOB[1] + Math.sin(b) * r, 0.28, r > 36 ? 3 : r > 20 ? 1 : 0, i); } }
+  tuftLine('ink', KNOB[0] - Math.cos(a) * 36, KNOB[1] - Math.sin(a) * 36, KNOB[0] + Math.cos(a) * 36, KNOB[1] + Math.sin(a) * 36, 0.22);
   // how far in you are: a ring of marks round the screw
   for (let i = 0; i < 20; i++) { const b = i / 20 * 6.2832 - Math.PI / 2; tuft(i / 20 < d - 0.001 ? 'gold' : 'dim', KNOB[0] + Math.cos(b) * 66, KNOB[1] + Math.sin(b) * 66, 0.2, 1, i); }
 }
@@ -469,6 +491,12 @@ function drawPlay() { // the fuzz is redrawn only when something moved; otherwis
   if (!cache || cache.width !== canvas.width || cache.height !== canvas.height) { cache = document.createElement('canvas'); cache.width = canvas.width; cache.height = canvas.height; cacheSig = ''; }
   if (sig !== cacheSig) { cacheSig = sig; const main = ctx; ctx = cache.getContext('2d'); ctx.setTransform(main.getTransform()); drawWorld(); ctx = main; }
   ctx.drawImage(cache, 0, 0, W, H);
+  const glint = (x, y, r) => { for (let i = 0; i < 9; i++) { const a = i / 9 * 6.2832 + s.t * 0.9; ctx.globalAlpha = 0.45 + 0.4 * Math.sin(s.t * 3 + i * 1.3); tuft('gold', x + Math.cos(a) * r, y + Math.sin(a) * r, 0.14, 0, i); } ctx.globalAlpha = 1; };
+  if (scene === 'play') {
+    if (!s.entered || s.arrived) glint(KNOB[0], KNOB[1], 82);
+    if (d <= tune.shop_reach && !s.arrived) { if (s.spring < 1) glint(WATCH[0] + 116, WATCH[1], 38); if (!bridged() && s.grab !== 'tw') glint(s.tw[0], s.tw[1], 30); if (!bridged()) glint(...strapPt(tune.gap_u, 0).slice(0, 2), 26); }
+    if (d >= tune.inside_reach) for (let k = 0; k < 3; k++) if (s.dig[k] < 1) { const c = clumpIn(k); glint(c[0], c[1], 34); }
+  }
   text(d <= tune.shop_reach ? '店里' : d >= tune.inside_reach ? '表里' : '……', KNOB[0], KNOB[1] - 92, 22, CREAM);
   text('H 提示', W - 24, 30, 20, hsl(186, 34, 70), 'right');
   canvas.style.cursor = s.hot ? 'pointer' : 'default';
@@ -478,9 +506,10 @@ function drawWorld() {
   ctx.drawImage(bgShop, 0, 0); ctx.globalAlpha = smooth(d); ctx.drawImage(bgInside, 0, 0); ctx.globalAlpha = 1;
   const inside = d >= 0.5, list = objs.slice().sort((a, b) => inside ? a.zi - b.zi : a.zs - b.zs);
   for (const o of list) {
-    if (o === O.crack) { drawCrack(d); if (inside) drawTweezers(d); continue; }
+    if (o === O.crack) { drawCrack(d); drawFray(d); if (inside) drawTweezers(d); continue; }
     drawObj(o, d);
     if (o === O.dial) drawHands(d);
+    if (o === O.crown && d < 0.25) { ctx.globalAlpha = 1 - d * 4; const sx = s.shake > 0 ? Math.sin(s.t * 70) * 4 : 0; for (let i = 0; i < 5; i++) tuftLine('ink', 742 + sx, 530 + i * 9, 770 + sx, 530 + i * 9, 0.1, 2); ctx.globalAlpha = 1; }
     if (o === O.head) drawFace(d);
   }
   drawClumps(d); if (!inside) drawTweezers(d);
@@ -497,8 +526,8 @@ const scenes = {
       s.human = 0; fig(0, '客人（头上是雪）', () => { drawObj(O.coat, 0); drawObj(O.head, 0); drawFace(0); });
       s.human = 1; fig(250, '客人（变回来）', () => { drawObj(O.coat, 0); drawObj(O.head, 0); drawFace(0); });
       s.human = keep;
-      drawPerson(720, 470, 2.2, 'strap', true, 0); text('路上的人', 720, 520, 24, CREAM);
-      drawPerson(900, 470, 2.2, 'coat', false, 0); text('等的人', 900, 520, 24, CREAM);
+      drawPerson(720, 480, 1.5, 'walker', true, 0); text('路上的人', 720, 520, 24, CREAM);
+      drawPerson(900, 480, 1.5, 'waiter', false, 0); text('等的人', 900, 520, 24, CREAM);
       drawTweezers(0, [1090, 400, -0.3]); text('镊子', 1090, 520, 24, CREAM);
       for (let i = 0; i < 6; i++) tuft('snow', 1090 + Math.cos(i * 1.05) * 16, 300 + Math.sin(i * 1.05) * 11, 1, i % 3, i); text('雪块', 1090, 345, 24, CREAM);
     },
