@@ -1,0 +1,7 @@
+# Where every file in assets/ and vendor/ came from.
+files:
+  - path: vendor/three.min.js
+    what: three.js r160, global build (3D rendering)
+    source: https://github.com/mrdoob/three.js (npm package three@0.160.0, build/three.min.js)
+    license: MIT
+    placeholder: false
