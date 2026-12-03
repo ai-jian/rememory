@@ -1,597 +1,368 @@
 <!doctype html>
-<!-- PROTOTYPE - NOT FOR PRODUCTION -->
-<!-- Question: 拧着拧着掉进手表里，再来回进出解一个小谜，手感像游戏还是像看动画？ -->
-<!-- Date: 2026-12-03 -->
-<html lang="zh">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>旧物铺 · 进去修</title>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>进去修 · 毛毛版</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  body { font-variant-numeric: tabular-nums; }
-  canvas { display: block; margin: 0 auto; touch-action: none; }
-</style>
-</head>
-<body>
-<canvas id="game"></canvas>
+html,body{margin:0;height:100%;background:#03090b;overflow:hidden;touch-action:none}
+#wrap{width:100vw;height:100vh;display:flex;align-items:center;justify-content:center}
+canvas#out{max-width:100vw;max-height:100vh;aspect-ratio:16/9;width:100vw;display:block;cursor:pointer}
+</style></head><body>
+<div id="wrap"><canvas id="out" width="1280" height="720"></canvas></div>
+<script src="vendor/three.min.js"></script>
 <script src="config.js"></script>
 <script>
+// PROTOTYPE - NOT FOR PRODUCTION. Look: .claude/skills/fuzz-brush-look
 'use strict';
-// The one-shot's starter: only what the checks read. Keep the fixed step, the clock hook,
-// window.game and the play and figures scenes. Everything else is the game's own: replace
-// what is marked "the game", and draw every figure in the brief's look, in 2D or with three.js.
-
-// ---- Built to be checked ----------------------------------------------------------------
-const params = new URLSearchParams(location.search);
-const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
-const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
-const W = 1280, H = 720;        // logical size; a pixel look lowers it and sets PIXEL
-const PIXEL = false;            // pixel looks: whole-number scale, no smoothing
-const FONT = '"Noto Serif CJK SC","Source Han Serif SC","Songti SC","STSong","SimSun","PingFang SC","Microsoft YaHei",serif';
-const TITLE = '旧物铺 · 进去修';
-const CONTROLS = ['拧螺丝：滚轮，或 A / D，或绕着右下角的螺丝拖', '鼠标按住：上发条、挖雪、拖镊子（空格也行）', 'H 提示 · M 静音'];
-const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
-const CHEAP = params.get('render') === 'cheap'; // a headless shot or check: 3D draws cheap; players never see it
-let seed;
-function rng() { // mulberry32; every gameplay random call reads this, never Math.random
-  seed = (seed + 0x6D2B79F5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+const Q = new URLSearchParams(location.search);
+let mode = 'D', depth = 0, mx = 0, my = 0, T = 0, QCW = Number(Q.get('q')) || 3;
+const tune = new Proxy({}, { get: (_, k) => { const v = window.CONFIG[k]; return v && typeof v === 'object' ? v.value : v; } });
+const out = document.getElementById('out'), octx = out.getContext('2d'), W = 1280, H = 720;
+const worldC = document.createElement('canvas'); worldC.width = W; worldC.height = H; const ctx = worldC.getContext('2d'); // the styled world is drawn here, a few times a second; the screen copies it every frame
+// ---- inks: warm light against cool shadow, on a near-black ground ----
+const INK = { bg: '#051317', cream: [246, 232, 190], teal: [58, 150, 150], red: [240, 78, 44], gold: [255, 196, 46] };
+// ---- the 3D world: the snowfield inside IS the dial of the watch on the bench ----
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x000000);
+const mat = (c, e) => new THREE.MeshLambertMaterial({ color: c, emissive: e || 0x000000 });
+const GREY = 0xd8d8d8, DIM = 0x707070, RED = 0xff1a08, GOLD = 0xffc400;
+const INKH = 0x141a33, SKIN = 0xf4b98e, STEEL = 0xe6edf2, BRASS = 0xe9a23a;
+const det = (o, c) => { o.userData.detail = c; return o; }; // drawn solid and sharp on top of the fuzz
+function add(geo, m, x, y, z, rx, ry, rz, sx, sy, sz) { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); if (rx || ry || rz) o.rotation.set(rx || 0, ry || 0, rz || 0); if (sx) o.scale.set(sx, sy, sz); scene.add(o); return o; }
+// shop scale
+add(new THREE.BoxGeometry(70, 1, 44), mat(0x8a8a8a), 0, -0.86, 0);                       // bench
+add(new THREE.CylinderGeometry(7.5, 7.5, 0.1, 48), mat(0x4a4a4a), 0, -0.32, 0, 0, 0, 0, 1, 1, 0.62); // felt mat
+add(new THREE.CylinderGeometry(1.32, 1.32, 0.34, 48), mat(0xbdbdbd), 0, -0.18, 0);        // watch case
+add(new THREE.TorusGeometry(1.14, 0.13, 12, 48), mat(0xffffff), 0, 0.02, 0, Math.PI / 2); // bezel
+const dial = add(new THREE.CircleGeometry(1.02, 64), mat(0xf2f2f2), 0, 0, 0, -Math.PI / 2); // dial = snowfield
+const CR0 = scene.children.length;
+det(add(new THREE.CylinderGeometry(0.2, 0.2, 0.36, 20), mat(0xffffff), 0, -0.08, -1.52, Math.PI / 2), BRASS); // crown
+for (let i = 0; i < 5; i++) det(add(new THREE.CylinderGeometry(0.215, 0.215, 0.022, 20), mat(0x050505), 0, -0.08, -1.39 - i * 0.065, Math.PI / 2), INKH); // its ridges
+det(add(new THREE.CylinderGeometry(0.07, 0.07, 0.14, 10), mat(0xffffff), 0, -0.08, -1.3, Math.PI / 2), STEEL);
+const CROWN = scene.children.slice(CR0); CROWN.forEach(o => o.userData.x0 = o.position.x);
+det(add(new THREE.TorusGeometry(1.03, 0.012, 6, 72), mat(0x050505), 0, 0.012, 0, Math.PI / 2), INKH); // the rim of the dial
+det(add(new THREE.BoxGeometry(0.5, 0.2, 1.5), mat(0xffffff), -7.3, -0.2, 0), STEEL); det(add(new THREE.BoxGeometry(0.3, 0.22, 1.0), mat(RED), -7.3, -0.2, 0), 0xf04e2c); // buckle
+for (let i = 0; i < 5; i++) det(add(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 12), mat(0x050505), 4.6 + i * 0.55, -0.24, 0), INKH); // strap holes
+for (const [x0, x1] of [[-7.4, -1.25], [1.25, 3.3], [3.75, 7.4]]) add(new THREE.BoxGeometry(x1 - x0, 0.12, 1.1), mat(RED), (x0 + x1) / 2, -0.24, 0); // strap, with a rip
+const TWZ = [det(add(new THREE.BoxGeometry(3.2, 0.09, 0.13), mat(0xffffff), 0, -0.26, -0.13, 0, 0.07, 0), STEEL), det(add(new THREE.BoxGeometry(3.2, 0.09, 0.13), mat(0xffffff), 0, -0.26, 0.13, 0, -0.07, 0), STEEL)]; // tweezers: the game puts them where the hand is
+// the customer: a tall coat with a drift of snow for a head
+const C0 = scene.children.length;
+add(new THREE.CylinderGeometry(1.1, 2.7, 7.4, 32), mat(RED), -5, 3.3, -6.5);
+const SNOWHEAD = add(new THREE.SphereGeometry(1.55, 32, 24), mat(0xffffff), -5, 8.5, -6.5, 0, 0, 0, 1, 1.3, 1);
+const FACE = det(add(new THREE.SphereGeometry(1.38, 32, 24), mat(0xe0e0e0), -5, 8.5, -6.5, 0, 0, 0, 1, 1.3, 1), SKIN); // who is under the snow
+const HAIR = det(add(new THREE.SphereGeometry(1.44, 32, 16, 0, 6.3, 0, 1.25), mat(0x050505), -5, 8.62, -6.62, -0.25, 0, 0, 1, 1.3, 1), INKH);
+for (let i = 0; i < 3; i++) det(add(new THREE.SphereGeometry(0.17, 12, 10), mat(GOLD, 0x664400), -5 + 0.1, 5.8 - i * 1.4, -6.5 + 1.45 + i * 0.3), 0xffc42e);
+for (const sx of [-1, 1]) { det(add(new THREE.SphereGeometry(0.15, 14, 12), mat(0x000000), -5 + sx * 0.5, 8.8, -5.0, 0, 0, 0, 1, 1.25, 0.6), INKH); det(add(new THREE.SphereGeometry(0.045, 8, 8), mat(0xffffff), -5 + sx * 0.5 + 0.05, 8.87, -4.9), 0xffffff);
+  det(add(new THREE.SphereGeometry(0.42, 16, 12), mat(0xe0e0e0), -5 + sx * 2.0, 3.4, -5.3, 0, 0, sx * 0.3, 0.8, 1.15, 0.7), SKIN); det(add(new THREE.SphereGeometry(0.16, 10, 8), mat(0xe0e0e0), -5 + sx * 1.72, 3.75, -5.0), SKIN); // hand and thumb
+  det(add(new THREE.CylinderGeometry(0.5, 0.56, 0.3, 16), mat(0xffffff), -5 + sx * 2.0, 4.1, -5.4, 0, 0, sx * 0.3), 0xfff3d6); } // cuff
+det(add(new THREE.TorusGeometry(0.3, 0.035, 6, 20, 1.1), mat(0x000000), -5, 8.42, -4.97, 0, 0, -Math.PI / 2 - 0.55), INKH); // mouth: one small curve
+for (const sx of [-1, 1]) { const a = new THREE.Vector3(-5 + sx * 1.15, 6.4, -6.4), b = new THREE.Vector3(-5 + sx * 2.0, 4.2, -5.4), o = add(new THREE.CylinderGeometry(0.5, 0.52, a.distanceTo(b), 14), mat(RED), (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); } // sleeves: the hands belong to the coat
+for (const o of scene.children.slice(C0)) { const K = 0.72; o.position.set(-5 + (o.position.x + 5) * K, -0.4 + (o.position.y + 0.4) * K, -4.2 + (o.position.z + 6.5) * K); o.scale.multiplyScalar(K); }
+add(new THREE.PlaneGeometry(90, 50), mat(0x3a3a3a), 0, 14, -22);                           // back wall
+// the lamp: in the shop a lamp; from inside the watch, it is the moon
+const lampBall = add(new THREE.SphereGeometry(1.5, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffffff }), 7, 13, -12);
+const lamp = new THREE.DirectionalLight(0xffffff, 1.25); lamp.castShadow = true; lamp.shadow.autoUpdate = false; // the shadow is worked out once per repaint, not once per pass lamp.shadow.mapSize.set(2048, 2048); scene.add(lamp); scene.add(lamp.target);
+const LDIR = new THREE.Vector3(8, 10, -5).normalize();
+scene.add(new THREE.AmbientLight(0xffffff, 0.12));
+// watch scale: the tiny world standing on the dial
+const hill = add(new THREE.SphereGeometry(0.24, 32, 20, 0, Math.PI * 2, 0, Math.PI / 2), mat(DIM), -0.32, 0, -0.5, 0, 0, 0, 1, 1.15, 1);
+add(new THREE.SphereGeometry(0.13, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xffffff), -0.32, 0.2, -0.5, 0, 0, 0, 1, 0.7, 1);
+det(add(new THREE.BoxGeometry(0.04, 0.07, 0.01), mat(GOLD, 0xaa7700), -0.2, 0.035, -0.285, 0, 0.45, 0), 0xffc42e); // the lit gate
+const LUMPS = [];
+const gear = new THREE.Group(); gear.position.set(0.52, 0.02, -0.42); gear.rotation.y = 0.5; scene.add(gear);
+{ const g = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 24), mat(DIM)); g.rotation.x = Math.PI / 2; gear.add(g);
+  for (let i = 0; i < 8; i++) { const t = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.05), mat(DIM)); const a = i / 8 * 6.283; t.position.set(Math.cos(a) * 0.19, Math.sin(a) * 0.19, 0); t.rotation.z = a; gear.add(t); }
+  for (const a of [0.9, 1.7, 2.4]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), mat(0xffffff)); s.position.set(Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0.02); gear.add(s); LUMPS.push(s); } }
+const roadPt = t => [lerp(0.55, -0.2, t) + Math.sin(t * 3.1) * 0.12, lerp(0.62, -0.27, t)];
+for (let i = 0; i < 40; i++) { const t = i / 40; if (Math.abs(t - 0.6) < 0.035) continue; const [x, z] = roadPt(t), [x2, z2] = roadPt(t + 0.025); add(new THREE.BoxGeometry(0.07, 0.006, 0.045), mat(RED), x, 0.004, z, 0, Math.atan2(x2 - x, z2 - z) + Math.PI / 2, 0); }
+{ const [x, z] = roadPt(0.6); add(new THREE.BoxGeometry(0.3, 0.004, 0.035), mat(0x000000), x, 0.003, z, 0, 0.3, 0); } // the crevasse
+const RAILS = [-1, 1].map(k => { const [x, z] = roadPt(0.6), [x2, z2] = roadPt(0.625), a = Math.atan2(x2 - x, z2 - z) + Math.PI / 2; return det(add(new THREE.BoxGeometry(2.6, 0.008, 0.022), mat(0xffffff), x + Math.sin(a) * k * 0.02, 0.008, z + Math.cos(a) * k * 0.02, 0, a, 0), STEEL); }); // the tweezers, seen from inside: two rails over the crack
+function person(x, z, s, coat, lit, face) { // face: the angle the figure looks toward
+  const c = Math.cos(face), n = Math.sin(face), at = (dx, y, dz) => [x + (dx * c + dz * n) * s, y * s, z + (-dx * n + dz * c) * s];
+  add(new THREE.CylinderGeometry(0.012 * s, 0.024 * s, 0.07 * s, 14), mat(coat), x, 0.035 * s, z);                                   // coat: fuzz
+  det(add(new THREE.SphereGeometry(0.014 * s, 14, 12), mat(0xe0e0e0), ...at(0, 0.084, 0)), SKIN);                                    // head
+  det(add(new THREE.SphereGeometry(0.0145 * s, 14, 8, 0, 6.3, 0, 1.2), mat(0x050505), ...at(0, 0.087, -0.001)), INKH);               // hat
+  for (const e of [-1, 1]) { det(add(new THREE.SphereGeometry(0.0024 * s, 6, 6), mat(0x000000), ...at(e * 0.005, 0.084, 0.0135)), INKH); // eyes
+    det(add(new THREE.SphereGeometry(0.005 * s, 8, 6), mat(0xe0e0e0), ...at(e * 0.02, 0.045, 0.008)), SKIN); }                        // hands
+  det(add(new THREE.BoxGeometry(0.03 * s, 0.006 * s, 0.03 * s), mat(0xffffff), ...at(0, 0.07, 0)), 0xfff3d6);                        // scarf
+  det(add(new THREE.SphereGeometry(0.008 * s, 10, 8), mat(GOLD, lit ? 0xffb000 : 0x553300), ...at(0.026, 0.05, 0.012)), lit ? 0xffc42e : 0xb07a1c); // the light in the hand
 }
-const events = []; // window.game.events: anything the game wants a run to see
-
-// ---- Screen ---------------------------------------------------------------------------
-const canvas = document.getElementById('game');
-let ctx = canvas.getContext('2d');
-function fit() { // fills the window at any size and pixel ratio
-  const k = Math.min(innerWidth / W, innerHeight / H);
-  const s = PIXEL ? Math.max(1, Math.floor(k)) : k;
-  const r = PIXEL ? 1 : s * (devicePixelRatio || 1);
-  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
-  canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
-  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
-  canvas.style.imageRendering = PIXEL ? 'pixelated' : 'auto';
-  ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = !PIXEL;
+const WK0 = scene.children.length; { const [x, z] = roadPt(0.3); person(x, z, 1.5, 0x303030, true, 0.5); } const WALKER = scene.children.slice(WK0); WALKER.forEach(o => o.userData.p0 = o.position.clone()); person(-0.15, -0.26, 1.4, RED, false, 0.6);
+// the hands: from inside, two black beams lying over the snow
+function hand(L, w, y, ang) { const sh = new THREE.Shape(); sh.moveTo(-0.07, -w * 0.5); sh.lineTo(L * 0.72, -w * 0.5); sh.lineTo(L, 0); sh.lineTo(L * 0.72, w * 0.5); sh.lineTo(-0.07, w * 0.5); sh.closePath();
+  return det(add(new THREE.ExtrudeGeometry(sh, { depth: 0.008, bevelEnabled: false }), mat(0x050505), 0, y, 0, -Math.PI / 2, 0, ang), INKH); }
+const HOURH = hand(0.5, 0.085, 0.2, 3.68), MINH = hand(0.8, 0.05, 0.225, 2.63);
+det(add(new THREE.CylinderGeometry(0.009, 0.026, 0.2, 20), mat(0xffffff), 0, 0.1, 0), 0xbfa468); // the post the hands sit on: a small brass spire, wide at the foot
+for (const [y, r] of [[0.008, 0.042], [0.195, 0.024], [0.222, 0.02]]) det(add(new THREE.CylinderGeometry(r, r, 0.012, 20), mat(0xffffff), 0, y, 0), y > 0.19 ? INKH : 0xbfa468); det(add(new THREE.SphereGeometry(0.026, 12, 10), mat(GOLD), 0, 0.245, 0), 0xffc42e);
+for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; det(add(new THREE.BoxGeometry(i % 3 ? 0.07 : 0.13, 0.002, i % 3 ? 0.02 : 0.036), mat(0x101010), Math.cos(a) * 0.92, 0.002, Math.sin(a) * 0.92, 0, -a, 0), INKH); }
+// snow in the air, inside only (too small to see from the shop)
+for (let i = 0; i < 160; i++) { const a = i * 2.399, r = Math.sqrt(i / 160) * 0.95; add(new THREE.SphereGeometry(0.004, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }), Math.cos(a) * r, 0.02 + ((i * 37) % 100) / 100 * 0.4, Math.sin(a) * r); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.01, 300);
+const SHOP = { p: [0.4, 7.2, 8.2], l: [-1.3, 2.9, -2.2] }, IN = { p: [0.46, 0.05, 0.78], l: [-0.25, 0.14, -0.4] };
+function setCam() {
+  const t = depth, e = t * t * (3 - 2 * t), R = 260, k = (Math.pow(R, 1 - e) - 1) / (R - 1); // exponential dive: equal turns feel like equal steps at every scale
+  const p = IN.p.map((v, i) => v + (SHOP.p[i] - v) * k), l = IN.l.map((v, i) => v + (SHOP.l[i] - v) * k), dist = Math.hypot(p[0], p[1], p[2]);
+  const sway = 0.06 * (0.02 + dist); p[0] += mx * sway * 4; p[1] += -my * sway * 1.5 + Math.sin(T * 0.5) * sway * 0.3;
+  cam.position.set(p[0], Math.max(0.02, p[1]), p[2]); cam.near = Math.max(0.004, dist * 0.02); cam.far = 400; cam.updateProjectionMatrix(); cam.lookAt(l[0], l[1], l[2]);
+  const S = Math.min(26, Math.max(1.3, dist * 1.25)), sc = lamp.shadow.camera; lamp.target.position.set(l[0], 0, l[2]); lamp.position.copy(lamp.target.position).addScaledVector(LDIR, S * 4);
+  sc.left = sc.bottom = -S; sc.right = sc.top = S; sc.near = S * 0.2; sc.far = S * 9; sc.updateProjectionMatrix(); lamp.shadow.bias = -0.0004; lamp.shadow.normalBias = S * 0.006;
 }
-addEventListener('resize', fit); fit();
-function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
-
-// ---- Input: keys by position (event.code), OS key repeat ignored ------------------------
-const down = new Set(), hit = new Set();
-const pressed = code => hit.has(code); // true for one step after the key goes down
-addEventListener('keydown', e => {
-  startAudio();
-  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
-  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-});
-addEventListener('keyup', e => down.delete(e.code));
-addEventListener('pointerdown', () => startAudio());
-addEventListener('blur', () => down.clear());
-
-// ---- Audio: started on first input, mute on M --------------------------------------------
-let audio = null, muted = false;
-function startAudio() {
-  if (!audio) {
-    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); // a check may inject one
-    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
-    out.connect(ac.destination); audio = { ac, out };
-  }
-  if (audio.ac.state === 'suspended') audio.ac.resume();
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true }); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const small = document.createElement('canvas'), sctx = small.getContext('2d', { willReadFrequently: true });
+// ---- the unit: a tiny burst of hairs, one set per ink ----
+let vs = 7; function vr() { vs = (Math.imul(vs, 1664525) + 1013904223) >>> 0; return vs / 4294967296; }
+function burst(rgb, S) { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), col = (k, a) => `rgba(${rgb.map(v => Math.min(255, v * k) | 0).join(',')},${a})`;
+  const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * 0.3); gr.addColorStop(0, col(1, 0.95)); gr.addColorStop(0.5, col(1, 0.5)); gr.addColorStop(1, col(1, 0)); g.fillStyle = gr; g.fillRect(0, 0, S, S); g.lineCap = 'round';
+  for (let i = 0; i < 11; i++) { const a = vr() * 6.283, L = S / 2 * (0.45 + 0.55 * vr()); g.strokeStyle = col(0.85 + vr() * 0.4, 0.7); g.lineWidth = 0.9 + vr() * 0.6; g.beginPath(); g.moveTo(S / 2, S / 2); g.lineTo(S / 2 + Math.cos(a) * L, S / 2 + Math.sin(a) * L); g.stroke(); }
+  return c; }
+// ---- colour families: each has a lit colour and a shadow colour of nearly the same lightness. Lit is warmer (toward yellow), shadow is cooler with a tint shift.
+function rgbOf(h, s, l) { h = ((h % 360) + 360) % 360 / 360; s /= 100; l /= 100; const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p2 = 2 * l - q, f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p2 + (q - p2) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p2 + (q - p2) * (2 / 3 - t) * 6 : p2; }; return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255]; }
+const FAMS = [
+  { name: 'cream', lit: [46, 96, 87], sh: [222, 58, 76], size: 1, hairs: 15, body: 0.8 },
+  { name: 'red', lit: [18, 100, 58], sh: [334, 78, 47], size: 1, hairs: 15, body: 0.85 },
+  { name: 'gold', lit: [52, 100, 66], sh: [22, 98, 54], size: 0.7, hairs: 12, body: 0.9, always: true },
+  { name: 'wood', lit: [30, 82, 50], sh: [296, 30, 40], size: 1.05, hairs: 11, body: 0.7 },
+  { name: 'teal', lit: [156, 58, 40], sh: [216, 58, 37], size: 1, hairs: 11, body: 0.7 },
+  { name: 'night', lit: [174, 52, 24], sh: [236, 50, 19], size: 1.1, hairs: 7, body: 0.5 },
+  { name: 'ink', lit: [212, 45, 20], sh: [262, 42, 14], size: 0.8, hairs: 8, body: 0.8 },
+];
+function hslOf(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn; if (!d) return [0, 0, l * 100]; const s = d / (1 - Math.abs(2 * l - 1)); let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [h * 60, s * 100, l * 100]; }
+const STEPS = 5, HUES = [-15, -7.5, 0, 7.5, 15], RAMPSPR = {}, RAMPCOL = {}, BASE = {};
+FAMS.forEach((F, f) => { const a = rgbOf(...F.lit), b = rgbOf(...F.sh); for (let st = 0; st < STEPS; st++) { const t = st / (STEPS - 1), c = a.map((v, i) => b[i] + (v - b[i]) * t); BASE[f * STEPS + st] = c; const [h, sa, li] = hslOf(...c); HUES.forEach((dh, hi) => { const cc = rgbOf(h + dh, Math.min(100, sa * 1.06), Math.min(96, li + 5 + (hi % 2) * 3)), k = (f * STEPS + st) * 5 + hi; RAMPSPR[k] = [0, 1, 2].map(() => burst(cc, 28)); RAMPCOL[k] = al => `rgba(${cc.map(v => v | 0).join(',')},${al})`; }); } });
+const baseC = document.createElement('canvas'), bctx = baseC.getContext('2d');
+const famOf = hex => hex === RED ? 1 : hex === GOLD ? 2 : hex === 0x8a8a8a ? 3 : (hex === 0x4a4a4a || hex === DIM) ? 4 : hex === 0x3a3a3a ? 5 : ((hex >> 16) & 255) < 0x40 ? 6 : 0;
+const whiteLit = new THREE.MeshLambertMaterial({ color: 0xffffff });
+scene.traverse(o => { if (!o.isMesh) return; const glow = o.material.isMeshBasicMaterial || (o.material.emissive && o.material.emissive.getHex() > 0x800000), f = famOf(o.material.color.getHex());
+  o.receiveShadow = true; o.castShadow = !o.material.isMeshBasicMaterial && o.geometry.type !== 'PlaneGeometry';
+  o.userData.lit = o.material; const wp = o.getWorldPosition(new THREE.Vector3()), hx = o.material.color.getHex(), subj = hx === 0x8a8a8a || hx === 0x4a4a4a || hx === 0x3a3a3a || o === dial; // the bit now marks the big background fills
+  o.userData.id = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB((f * 32 + 16 + (subj ? 8 : 0)) / 255, glow ? 1 : 0, 0, THREE.SRGBColorSpace) }); });
+const detailR = new THREE.WebGLRenderer({ antialias: true, alpha: true }); detailR.setSize(W, H, false); detailR.setClearColor(0x000000, 0);
+const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false }), LV = new THREE.Vector3();
+const toward = (h, target, amt) => { const d = ((target - h + 540) % 360) - 180; return h + Math.max(-amt, Math.min(amt, d)); };
+scene.traverse(o => { if (!o.isMesh || o.userData.detail === undefined) return; const c = o.userData.detail, [h, sa, li] = hslOf(c >> 16 & 255, c >> 8 & 255, c & 255), glow = o.material.emissive && o.material.emissive.getHex() > 0x800000;
+  const lit = rgbOf(toward(h, 50, 8), sa, Math.min(97, li + 2)), sh = glow ? lit : rgbOf(toward(h, 250, 30), Math.max(sa * 0.9, 34), li - Math.min(9, li * 0.3));
+  o.userData.dm = new THREE.ShaderMaterial({ uniforms: { lit: { value: new THREE.Vector3(...lit.map(v => v / 255)) }, sh: { value: new THREE.Vector3(...sh.map(v => v / 255)) }, L: { value: LV } },
+    vertexShader: 'varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform vec3 lit; uniform vec3 sh; uniform vec3 L; varying vec3 vN; void main(){ float t = smoothstep(-0.3, 0.6, dot(normalize(vN), L)); gl_FragColor = vec4(mix(sh, lit, t), 1.0); }' }); });
+const dc = document.createElement('canvas'); dc.width = W; dc.height = H; const dctx = dc.getContext('2d', { willReadFrequently: true });
+function drawDetail(rnd) { // the things that must read. Same brush, only very small: the colour sits solid, the edge stays a line, and it is still hair
+  LV.copy(LDIR).transformDirection(cam.matrixWorldInverse);
+  scene.background = null; scene.traverse(o => { if (o.isMesh) o.material = o.userData.dm || depthOnly; });
+  detailR.render(scene, cam); scene.traverse(o => { if (o.isMesh) o.material = o.userData.lit; }); scene.background = new THREE.Color(0x000000);
+  dctx.clearRect(0, 0, W, H); dctx.drawImage(detailR.domElement, 0, 0); ctx.drawImage(dc, 0, 0);
+  const d = dctx.getImageData(0, 0, W, H).data, G = 3; ctx.lineCap = 'round'; ctx.lineWidth = 0.7;
+  for (let y = 1; y < H; y += G) for (let x = 1; x < W; x += G) {
+    const X = Math.min(W - 1, x + (rnd() * G | 0)), Y = Math.min(H - 1, y + (rnd() * G | 0)), i = (Y * W + X) * 4; if (d[i + 3] < 200) continue;
+    const r = d[i], g = d[i + 1], b = d[i + 2], [h, sa, li] = hslOf(r, g, b), hi = rnd() * 5 | 0, c = rgbOf(h + HUES[hi], Math.min(100, sa * 1.05), Math.min(97, li + (hi % 2 ? 5 : -2)));
+    ctx.strokeStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},0.8)`; ctx.beginPath();
+    for (let k = 0; k < 5; k++) { const a = rnd() * 6.283, len = 1.5 + rnd() * 3.5, ex = X + Math.cos(a) * len, ey = Y + Math.sin(a) * len, j = ((ey | 0) * W + (ex | 0)) * 4;
+      if (ex < 0 || ey < 0 || ex >= W || ey >= H) continue;
+      if (d[j + 3] > 200 && Math.abs(d[j] - r) + Math.abs(d[j + 1] - g) + Math.abs(d[j + 2] - b) > 90) continue; // do not cross into the next detail: eyes stay eyes
+      const o = d[j + 3] > 200 ? 1 : 0.45; ctx.moveTo(X, Y); ctx.lineTo(X + (ex - X) * o, Y + (ey - Y) * o); } // past the edge, only a little
+    ctx.stroke(); }
 }
-function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
-addEventListener('tune', () => setMuted(muted)); // the tweak panel (an add-on), when added, moved a value: the volume follows
-function tone(freq, dur, type = 'square', vol = 0.3) {
-  if (!audio || muted) return;
-  const t = audio.ac.currentTime, o = audio.ac.createOscillator(), g = audio.ac.createGain();
-  o.type = type; o.frequency.value = freq;
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+const depthMat = new THREE.ShaderMaterial({ uniforms: { n: { value: 1 }, f: { value: 400 } }, vertexShader: 'varying float vz; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vz = -mv.z; gl_Position = projectionMatrix * mv; }', fragmentShader: 'uniform float n; uniform float f; varying float vz; void main(){ gl_FragColor = vec4(vec3(clamp(log(vz / n) / log(f / n), 0.0, 0.98)), 1.0); }' });
+function depthPass() { depthMat.uniforms.n.value = cam.near; scene.background = new THREE.Color(0xffffff); scene.overrideMaterial = depthMat; renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, small.width, small.height); const d = sctx.getImageData(0, 0, small.width, small.height).data; scene.overrideMaterial = null; scene.background = new THREE.Color(0x000000); return d; }
+function pass(light) { // light: every surface white, so the picture is light alone; otherwise: a flat code for each colour family
+  scene.background = new THREE.Color(light ? 0x000000 : 0x0000ff); scene.overrideMaterial = light ? whiteLit : null;
+  if (!light) scene.traverse(o => { if (o.isMesh) { o.material = o.userData.id; if (o.userData.dm) o.visible = false; } });
+  renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, small.width, small.height); const d = sctx.getImageData(0, 0, small.width, small.height).data;
+  if (!light) scene.traverse(o => { if (o.isMesh) { o.material = o.userData.lit; o.visible = !o.userData.off; } }); scene.overrideMaterial = null; scene.background = new THREE.Color(0x000000); return d;
 }
-
-// ---- Pointer and wheel -------------------------------------------------------------------
-const ptr = { x: 0, y: 0, down: false, hit: false, up: false };
-function toLogical(e) { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
-canvas.addEventListener('pointerdown', e => { [ptr.x, ptr.y] = toLogical(e); ptr.down = true; ptr.hit = true; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} });
-canvas.addEventListener('pointermove', e => { [ptr.x, ptr.y] = toLogical(e); });
-addEventListener('pointerup', () => { if (ptr.down) ptr.up = true; ptr.down = false; });
-let wheelAcc = 0;
-addEventListener('wheel', e => { wheelAcc += e.deltaY; e.preventDefault(); startAudio(); }, { passive: false });
-
-// ---- The look: every mark is a burst of fine hairs from its centre -----------------------
-// Colour rule 2 (warm light against cool shadow): lit things are vermilion, orange and gold,
-// dark things are teal; a shadow shifts hue toward the cool side and never adds black.
-// The brightest gold is kept for the memory: the torch, the gate lamp, the wound spring.
-const PAL = { // key: [hue, saturation, lightness, shadow hue]
-  wall: [192, 65, 12, 176], bench: [16, 74, 31, 192], snow: [44, 85, 90, 176], mat: [168, 60, 28, 196],
-  gear: [176, 56, 33, 198], case: [28, 88, 50, 6], halo: [186, 55, 25, 198], dial: [46, 90, 85, 176],
-  strap: [8, 90, 52, 340], coat: [4, 88, 50, 336], hill: [184, 50, 27, 200], sky: [200, 64, 13, 205], steel: [186, 34, 78, 192],
-  plank: [26, 85, 48, 350], ink: [195, 70, 8, 195], crack: [197, 72, 8, 197], gold: [44, 100, 62, 22],
-  skin: [24, 66, 72, 8], hair: [44, 26, 84, 180], dim: [188, 45, 36, 198],
-};
-const hsl = (h, s, l, a = 1) => `hsla(${((h % 360) + 360) % 360},${s}%,${Math.max(0, Math.min(100, l))}%,${a})`;
-const lerpH = (a, b, t) => a + ((((b - a) % 360) + 540) % 360 - 180) * t;
-const lerp = (a, b, t) => a + (b - a) * t;
-const clamp01 = t => t < 0 ? 0 : t > 1 ? 1 : t;
-const smooth = t => { t = clamp01(t); return t * t * (3 - 2 * t); };
-let vs = 20261203; // the look's own random stream: never gameplay
-function vr() { vs = (Math.imul(vs, 1664525) + 1013904223) >>> 0; return vs / 4294967296; }
-const sprites = {}, fine = {};
-function rgbOf(h, s, l) { // hsl in degrees and percent to [r, g, b]
-  h = ((h % 360) + 360) % 360 / 360; s /= 100; l = Math.max(0, Math.min(100, l)) / 100; const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p2 = 2 * l - q;
-  const f = t => { t = (t + 1) % 1; return t < 1 / 6 ? p2 + (q - p2) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p2 + (q - p2) * (2 / 3 - t) * 6 : p2; };
-  return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
-}
-function makeSprite(key, shade, SP, hairs) {
-  const [h, s, l, hs] = PAL[key], t = shade / 3 * (l > 70 ? 0.4 : 0.6), lit = rgbOf(h, s, l + 5), sh = rgbOf(hs, s * 0.85, Math.max(5, l * (l > 70 ? 0.72 : 0.6)));
-  const base = lit.map((v, i) => v + (sh[i] - v) * t), col = (k, a) => `rgba(${base.map(v => Math.max(0, Math.min(255, v * k)) | 0).join(',')},${a})`;
-  const c = document.createElement('canvas'); c.width = c.height = SP; const g = c.getContext('2d');
-  const gr = g.createRadialGradient(SP / 2, SP / 2, 0, SP / 2, SP / 2, SP * 0.36);
-  gr.addColorStop(0, col(1, 0.9)); gr.addColorStop(0.55, col(1, 0.55)); gr.addColorStop(1, col(1, 0));
-  g.fillStyle = gr; g.fillRect(0, 0, SP, SP); g.lineCap = 'round';
-  for (let i = 0; i < hairs; i++) {
-    const a = vr() * 6.283, L = SP / 2 * (0.4 + 0.6 * vr());
-    g.strokeStyle = col(0.8 + vr() * 0.45, 0.62); g.lineWidth = SP > 40 ? 0.8 + vr() * 0.9 : 0.7 + vr() * 0.6;
-    g.beginPath(); g.moveTo(SP / 2, SP / 2); g.lineTo(SP / 2 + Math.cos(a) * L, SP / 2 + Math.sin(a) * L); g.stroke();
-  }
-  return c;
-}
-for (const k in PAL) { sprites[k] = []; fine[k] = []; for (let sh = 0; sh < 4; sh++) { sprites[k][sh] = []; fine[k][sh] = []; for (let v = 0; v < 3; v++) { sprites[k][sh][v] = makeSprite(k, sh, 64, 16); fine[k][sh][v] = makeSprite(k, sh, 30, 11); } } }
-let boil = 0; // which of a mark's three drawings shows now
-function tuft(key, x, y, size = 1, shade = 1, id = 0) {
-  const r = tune.hair_size * size; shade = shade < 0 ? 0 : shade > 3 ? 3 : shade | 0; ctx.drawImage((r < 9.5 ? fine : sprites)[key][shade][(((id | 0) + boil) % 3 + 3) % 3], x - r, y - r, r * 2, r * 2);
-}
-function tuftLine(key, x0, y0, x1, y1, size, shade = 1) {
-  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (tune.hair_size * size * 0.4)));
-  for (let i = 0; i <= n; i++) tuft(key, lerp(x0, x1, i / n), lerp(y0, y1, i / n), size, shade, i);
-}
-function text(s, x, y, size, c, align = 'center', weight = '') {
-  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
-}
-const NOHEAD = '，。！？；：、”’）…';
-function wrap(s, maxW, size) {
-  ctx.font = ` ${size}px ${FONT}`; const lines = []; let cur = '';
-  for (const ch of s) { if (ctx.measureText(cur + ch).width > maxW && cur && !NOHEAD.includes(ch)) { lines.push(cur); cur = ch; } else cur += ch; }
-  if (cur) lines.push(cur); return lines;
-}
-const CREAM = hsl(44, 85, 90), INKC = hsl(195, 70, 7);
-
-// ---- Shapes: each thing has a shop shape and an inside shape -----------------------------
-const hc = document.createElement('canvas').getContext('2d');
-const P = f => { const p = new Path2D(); f(p); return p; };
-function gearPath(x, y, r, n) { return P(p => { for (let i = 0; i < n * 2; i++) { const a = i * Math.PI / n, rr = i % 2 ? r : r * 0.72, a2 = a + Math.PI / n * 0.5; p.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); p.lineTo(x + Math.cos(a2) * rr, y + Math.sin(a2) * rr); } p.closePath(); }); }
-function sample(path, bb, step, rim) { // points inside a path, on a jittered grid; rim: the edge is shaded darkest
-  const out = [];
-  for (let y = bb[1]; y < bb[1] + bb[3]; y += step) for (let x = bb[0]; x < bb[0] + bb[2]; x += step) {
-    const px = x + vr() * step, py = y + vr() * step; if (!hc.isPointInPath(path, px, py)) continue;
-    const edge = rim && !(hc.isPointInPath(path, px + rim, py) && hc.isPointInPath(path, px - rim, py) && hc.isPointInPath(path, px, py + rim) && hc.isPointInPath(path, px, py - rim));
-    out.push([px, py, edge ? 1.3 : clamp01((py - bb[1]) / bb[3]) * 0.8]);
-  }
-  return out;
-}
-const WATCH = [640, 548], MOON = [640, 150], KNOB = [1180, 632], GEARC = [235, 575], GEARR = 175;
-const bez = (p, t) => { const m = 1 - t; return [m * m * m * p[0] + 3 * m * m * t * p[2] + 3 * m * t * t * p[4] + t * t * t * p[6], m * m * m * p[1] + 3 * m * m * t * p[3] + 3 * m * t * t * p[5] + t * t * t * p[7]]; };
-function onCurve(p, u, v, half) { const a = bez(p, u), b = bez(p, Math.min(1, u + 0.01)), c = bez(p, Math.max(0, u - 0.01)); const dx = b[0] - c[0], dy = b[1] - c[1], L = Math.hypot(dx, dy) || 1; return [a[0] - dy / L * v * half, a[1] + dx / L * v * half, Math.atan2(dy, dx)]; }
-const STRAP = [215, 625, 470, 520, 810, 520, 1065, 625], ROAD = [130, 705, 520, 640, 700, 600, 902, 512];
-const strapPt = (u, v) => onCurve(STRAP, u, v, 19);
-const roadHalf = u => lerp(26, 8, u);
-const roadPt = (u, v) => onCurve(ROAD, u, v, roadHalf(u));
-const objs = [];
-function addObj(o) { // pairs a shop cloud with an inside cloud, left to left
-  const A = o.A.sort((a, b) => a[0] - b[0]), B = o.B.sort((a, b) => a[0] - b[0]), n = Math.max(A.length, B.length);
-  o.n = n; o.s = []; o.i = []; o.delay = []; o.ang = []; o.amp = []; o.size = [];
-  for (let k = 0; k < n; k++) {
-    const a = A[Math.floor(k * A.length / n)], b = B[Math.floor(k * B.length / n)];
-    o.s.push(a); o.i.push(b);
-    const far = clamp01(Math.hypot(a[0] - WATCH[0], a[1] - WATCH[1]) / 760); // the melt spreads out from the watch
-    o.delay.push(0.6 * far + 0.4 * vr()); o.ang.push(vr() * 6.283); o.amp.push(0.3 + vr() * 0.7); o.size.push(0.85 + vr() * 0.4);
-  }
-  delete o.A; delete o.B; objs.push(o); return o;
-}
-const circlePts = (c, r0, r1, step, rim) => sample(P(p => p.arc(c[0], c[1], r1, 0, 7)), [c[0] - r1, c[1] - r1, r1 * 2, r1 * 2], step, rim).filter(q => Math.hypot(q[0] - c[0], q[1] - c[1]) >= r0);
-const BENCH = P(p => { p.moveTo(0, 418); p.bezierCurveTo(300, 398, 520, 426, 760, 408); p.bezierCurveTo(960, 396, 1120, 420, W, 410); p.lineTo(W, H); p.lineTo(0, H); p.closePath(); });
-const GROUND = P(p => { p.moveTo(0, 590); p.bezierCurveTo(350, 525, 800, 565, W, 492); p.lineTo(W, H); p.lineTo(0, H); p.closePath(); });
-const COAT = P(p => { p.moveTo(92, 440); p.bezierCurveTo(80, 250, 130, 150, 190, 150); p.bezierCurveTo(254, 150, 290, 250, 296, 440); p.closePath(); });
-const HILL = P(p => { p.moveTo(770, 560); p.bezierCurveTo(800, 330, 900, 262, 990, 262); p.bezierCurveTo(1090, 262, 1200, 340, 1250, 560); p.closePath(); });
-const SNOWHEAD = P(p => { p.moveTo(128, 172); p.bezierCurveTo(118, 70, 160, 34, 192, 36); p.bezierCurveTo(240, 38, 262, 90, 254, 172); p.bezierCurveTo(215, 196, 165, 194, 128, 172); p.closePath(); });
-const CAP = P(p => { p.moveTo(880, 330); p.bezierCurveTo(900, 250, 960, 232, 992, 234); p.bezierCurveTo(1050, 236, 1090, 270, 1108, 332); p.bezierCurveTo(1040, 300, 950, 352, 880, 330); p.closePath(); });
-const O = {};
-O.coat = addObj({ ks: 'coat', ki: 'hill', zs: 1, zi: 3, szS: 0.36, szI: 1, A: sample(COAT, [80, 150, 220, 290], 5, 5), B: sample(HILL, [770, 262, 480, 300], 12) });
-O.head = addObj({ ks: 'snow', ki: 'snow', zs: 2, zi: 4, szS: 0.32, szI: 0.9, A: sample(SNOWHEAD, [118, 34, 144, 164], 4.5, 4.5), B: sample(CAP, [880, 232, 230, 122], 9) });
-O.head.human = O.head.s.map(() => { const a = vr() * 6.283, r = Math.sqrt(vr()) * 46; return [190 + Math.cos(a) * r * 0.9, 114 + Math.sin(a) * r, 0]; }); // the head he gets back
-O.bench = addObj({ ks: 'bench', ki: 'snow', zs: 3, zi: 6, szS: 1, szI: 1, A: sample(BENCH, [0, 396, W, 324], 12.5), B: sample(GROUND, [0, 490, W, 230], 12.5) });
-O.mat = addObj({ ks: 'mat', ki: 'gear', zs: 4, zi: 5, szS: 0.8, szI: 0.46, A: sample(P(p => p.ellipse(640, 562, 335, 122, 0, 0, 7)), [305, 440, 670, 244], 9), B: sample(gearPath(GEARC[0], GEARC[1], GEARR, 8), [GEARC[0] - GEARR, GEARC[1] - GEARR, GEARR * 2, GEARR * 2], 6.5, 7) });
-O.mat.spin = true;
-O.strap = addObj({ ks: 'strap', ki: 'strap', zs: 5, zi: 7, szS: 0.3, szI: 0.42, A: [], B: [] });
-(() => { const o = O.strap; o.uv = []; for (let iu = 0; iu <= 200; iu++) for (let iv = -3; iv <= 3; iv++) { const u = iu / 200; o.uv.push([u, iv / 3 + (vr() - 0.5) * 0.12, Math.abs(iv) === 3]); } o.n = o.uv.length;
-  for (let k = 0; k < o.n; k++) { o.delay.push(0.25 + 0.5 * vr()); o.ang.push(vr() * 6.283); o.amp.push(0.2 + vr() * 0.5); o.size.push(0.85 + vr() * 0.3); } })();
-O.crack = addObj({ ks: 'crack', ki: 'crack', zs: 6, zi: 8, A: [], B: [] });
-O.caseO = addObj({ ks: 'case', ki: 'halo', zs: 7, zi: 1, szS: 0.3, szI: 0.6, A: circlePts(WATCH, 74, 98, 4.5, 4.5), B: circlePts(MOON, 80, 104, 6) });
-O.dial = addObj({ ks: 'dial', ki: 'dial', zs: 8, zi: 2, szS: 0.4, szI: 0.46, A: circlePts(WATCH, 0, 76, 4.4), B: circlePts(MOON, 0, 84, 5.2, 5) });
-O.crown = addObj({ ks: 'case', ki: 'dim', zs: 9, zi: 2, szS: 0.26, szI: 0.5, A: sample(P(p => p.roundRect(736, 524, 40, 48, 8)), [736, 524, 40, 48], 3.6, 3.6), B: sample(P(p => p.ellipse(770, 120, 44, 13, 0, 0, 7)), [726, 107, 88, 26], 6) });
-const CLUMPS = [-2.16, -1.37, -0.59].map(a => ({ a, s: [520 + vr() * 240, 470 + vr() * 26] })); // snow he dropped on the mat; inside it jams the gear
-
-// ---- Scenes ------------------------------------------------------------------------------
-let scene, state;
-function reset() {
-  seed = Number(params.get('seed')) || CONFIG.seed;
-  state = {
-    t: 0, score: 0, gained: '',
-    depth: 0, trips: 0, side: 'shop', entered: false,
-    spring: 0, dig: [0, 0, 0], clumps: 3, placedU: null, tw: [190, 676, -0.25], twFree: [190, 676],
-    walkU: 0.3, blocked: false, arrived: false, clock: 460, gearA: 0, snowT: 0, running: false,
-    grab: null, grabA: 0, shake: 0, msg: '', msgT: 0, hintStage: '', hintLevel: 0, endT: 0, human: 0,
-    clickT: 0, tickT: 0, stepT: 0, hot: false, flakes: [],
-  };
-  for (let i = 0; i < 90; i++) state.flakes.push([rng() * W, rng() * 560, 0.5 + rng() * 0.6, rng()]);
-  say('客人头上堆着雪，话也含含糊糊：“……表停了。我不记得……那天走到没有。”');
-}
-function say(m) { if (state.msg !== m) { state.msg = m; state.msgT = 0; events.push({ say: m }); } }
-const sfx = {
-  click: () => tone(520 + state.depth * 520, 0.035, 'triangle', 0.12),
-  tick: () => tone(1500, 0.02, 'square', 0.05),
-  stuck: () => { tone(95, 0.14, 'sawtooth', 0.14); },
-  dig: () => tone(150, 0.12, 'sine', 0.3),
-  free: () => { tone(330, 0.3, 'triangle', 0.2); tone(495, 0.4, 'triangle', 0.15); },
-  step: () => tone(210, 0.05, 'triangle', 0.07),
-  place: () => tone(700, 0.06, 'triangle', 0.15),
-  arrive: () => { tone(880, 1.4, 'sine', 0.28); tone(1320, 1.8, 'sine', 0.16); },
-  back: () => { tone(440, 1.2, 'sine', 0.2); tone(554, 1.4, 'sine', 0.16); tone(659, 1.8, 'sine', 0.14); },
-};
-const bridged = () => state.placedU !== null && Math.abs(state.placedU - tune.gap_u) <= tune.bridge_tolerance;
-function nearestStrap(x, y) { let best = [1e9, 0]; for (let i = 0; i <= 80; i++) { const u = i / 80, p = bez(STRAP, u), d = Math.hypot(p[0] - x, p[1] - y); if (d < best[0]) best = [d, u]; } return best; }
-const clumpIn = k => [GEARC[0] + Math.cos(CLUMPS[k].a + state.gearA) * GEARR * 0.8, GEARC[1] + Math.sin(CLUMPS[k].a + state.gearA) * GEARR * 0.8];
-function hint() {
-  const s = state; let stage, a, b;
-  if (s.arrived) { stage = 'back'; a = b = '他走到了。把螺丝拧回去，回店里。'; }
-  else if (!s.entered) { stage = 'in'; a = '试着拧右下角的螺丝。'; b = '滚轮往下滚，或者按住 D，一直拧到底。'; }
-  else if (s.clumps > 0) { stage = 'dig'; a = '进到表里，看看左边的大齿轮。'; b = '在表里按住齿轮上的三块雪，把它们挖掉。'; }
-  else if (s.spring <= 0.02 && !s.blocked) { stage = 'wind'; a = '表里的时间没在走。店里的表上，有能让它走的东西。'; b = '退回店里，按住手表右边的表冠，上满发条，再进去。'; }
-  else if (!bridged()) { stage = 'bridge'; a = '路断的地方，在店里是表带上的一道裂口。'; b = '在店里把左下角的镊子拖到表带的裂口上，再进去。'; }
-  else { stage = 'go'; a = '发条有了，路也通了。进去看他走。'; b = '发条不够就回店里再上，然后拧到底进去。'; }
-  if (s.hintStage === stage) s.hintLevel = Math.min(2, s.hintLevel + 1); else { s.hintStage = stage; s.hintLevel = 1; }
-  say('提示：' + (s.hintLevel > 1 ? b : a)); events.push({ hint: stage, level: s.hintLevel });
-}
-function updatePlay(dt) {
-  const s = state; s.t += dt; s.msgT += dt; s.shake = Math.max(0, s.shake - dt);
-  if (pressed('KeyH')) hint();
-  // --- turning the screw: the only way in and out, and it follows the hand both ways ---
-  let turn = 0;
-  if (down.has('KeyD') || down.has('ArrowRight')) turn += tune.key_turn_rate * dt;
-  if (down.has('KeyA') || down.has('ArrowLeft')) turn -= tune.key_turn_rate * dt;
-  turn += wheelAcc * tune.wheel_turn; wheelAcc = 0;
-  const shop = s.depth <= tune.shop_reach, inside = s.depth >= tune.inside_reach;
-  if (ptr.hit) {
-    const near = (x, y, r) => Math.hypot(ptr.x - x, ptr.y - y) < r;
-    if (near(KNOB[0], KNOB[1], 100)) { s.grab = 'knob'; s.grabA = Math.atan2(ptr.y - KNOB[1], ptr.x - KNOB[0]); }
-    else if (shop && near(WATCH[0] + 112, WATCH[1], 46)) s.grab = 'crown';
-    else if (shop && near(s.tw[0], s.tw[1], 62)) { s.grab = 'tw'; s.placedU = null; }
-    else if (shop && hc.isPointInPath(COAT, ptr.x, ptr.y) || shop && hc.isPointInPath(SNOWHEAD, ptr.x, ptr.y)) say(s.arrived ? '“她在门口等我。”' : '他只是站着，雪一点一点往下掉。');
-    else if (inside) {
-      let got = false;
-      for (let k = 0; k < 3; k++) if (s.dig[k] < 1) { const c = clumpIn(k); if (near(c[0], c[1], 48)) { s.grab = 'dig' + k; got = true; break; } }
-      const w = roadPt(s.walkU, 0);
-      if (!got && near(w[0], w[1] - 50, 70)) say(s.arrived ? '他到了。' : s.blocked ? '他停在裂缝前面，过不去。' : '他站着不动。雪停在半空。这里的时间没在走。');
+const SPR = {}; for (const k of ['cream', 'teal', 'red', 'gold']) SPR[k] = [0, 1, 2].map(() => burst(INK[k], 28));
+const BAYER = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
+const RAMP = ' .·:;!+=ixoOX#&@';
+const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >> 13)) * 1274126177 | 0; return ((h ^ (h >> 16)) >>> 0) / 4294967296; };
+function inkOf(r, g, b) { if (r > 60 && r > 1.5 * b && g > 0.55 * r && g < 0.95 * r) return 'gold'; if (r > 40 && r > 1.9 * g) return 'red'; return 'cream'; }
+function frame() {
+  setCam();
+  const cw = mode === 'D' ? QCW : mode === 'A' ? 5 : mode === 'B' ? 9 : 6, ch = mode === 'B' ? 15 : cw, gw = Math.ceil(W / cw), gh = Math.ceil(H / ch);
+  if (small.width !== gw || small.height !== gh) { small.width = gw; small.height = gh; renderer.setSize(gw, gh, false); }
+  let px = null; if (mode !== 'D') { renderer.render(scene, cam); sctx.drawImage(renderer.domElement, 0, 0, gw, gh); px = sctx.getImageData(0, 0, gw, gh).data; }
+  ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.fillStyle = INK.bg; ctx.fillRect(0, 0, W, H);
+  const boil = Math.floor(T * 5);
+  if (mode === 'B') { ctx.font = 'bold 15px "DejaVu Sans Mono","Menlo","Consolas",monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; }
+  if (mode === 'D') { // hairs first, no grid. Volume is shown by the temperature and tint of each thing's own colour, not by darkening it
+    lamp.shadow.needsUpdate = true; const lightPx = pass(true), idPx = pass(false), depPx = depthPass(); let z0 = 255, z1 = 0; for (let i = 0; i < depPx.length; i += 4) { const v = depPx[i]; if (v > 252) continue; if (v < z0) z0 = v; if (v > z1) z1 = v; }
+    const at = (x, y) => (Math.min(gh - 1, Math.max(0, y)) * gw + Math.min(gw - 1, Math.max(0, x))) * 4;
+    // the size of the brush: it follows distance, shrinks on the things you work on, and shrinks a little where a form turns into shade
+    const fam = (x, y) => { const i = at(x, y); return idPx[i + 2] > 128 ? -1 : Math.round((idPx[i] - 16) / 32); };
+    const lit = (x, y) => { const i = at(x, y); { if (idPx[i + 1] > 128) return 1; const v = Math.min(1, Math.max(0, (lightPx[i] / 255 - 0.12) / 0.6)); return v * v * (3 - 2 * v); } };
+    // the size of the brush. Background fills: small near, big far. Inside one shape: big in the middle, small toward its edge, so the block looks round
+    const isBg = i => Math.abs(((idPx[i] - 16) % 32) - 8) < 4, DE = new Float32Array(gw * gh);
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const i = at(x, y), f = fam(x, y), b = isBg(i), dz = depPx[i]; let e = f < 0;
+      if (!e) for (const [ox, oy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) { const j = at(x + ox, y + oy); if (fam(x + ox, y + oy) !== f || isBg(j) !== b || Math.abs(depPx[j] - dz) > 5) { e = true; break; } }
+      DE[y * gw + x] = e ? 0 : 999; }
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const o = y * gw + x; let v = DE[o]; if (x) v = Math.min(v, DE[o - 1] + 1); if (y) { v = Math.min(v, DE[o - gw] + 1); if (x) v = Math.min(v, DE[o - gw - 1] + 1.4); if (x < gw - 1) v = Math.min(v, DE[o - gw + 1] + 1.4); } DE[o] = v; }
+    for (let y = gh - 1; y >= 0; y--) for (let x = gw - 1; x >= 0; x--) { const o = y * gw + x; let v = DE[o]; if (x < gw - 1) v = Math.min(v, DE[o + 1] + 1); if (y < gh - 1) { v = Math.min(v, DE[o + gw] + 1); if (x) v = Math.min(v, DE[o + gw - 1] + 1.4); if (x < gw - 1) v = Math.min(v, DE[o + gw + 1] + 1.4); } DE[o] = v; }
+    const ksz = (x, y) => { const i = at(x, y), dE = DE[i >> 2], z = Math.min(1, Math.max(0, (depPx[i] - z0) / Math.max(1, z1 - z0)));
+      if (isBg(i)) { const kc = 0.4 + 1.5 * Math.pow(z, 0.8); return 0.35 + (kc - 0.35) * Math.min(1, dE * cw / 30); }
+      const e = Math.min(1, dE * cw / 60), sm = e * e * (3 - 2 * e); return 0.28 + 1.75 * sm; };
+    let rs = 99 + boil * 7919; const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; };
+    const big = {}, fineP = {}, key = (f, t) => (f * STEPS + Math.min(STEPS - 1, Math.floor(t * STEPS))) * 5 + Math.floor(rnd() * 5), STEP = 11;
+    // 1. lay the base colour: flat, soft, the thing's own colour at its temperature
+    if (baseC.width !== gw) { baseC.width = gw; baseC.height = gh; } const img = bctx.createImageData(gw, gh), bd = img.data, bg = [5, 19, 23];
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const f = fam(x, y), o = (y * gw + x) * 4; let c = bg;
+      if (f >= 0) { const t = lit(x, y) * (STEPS - 1), a = BASE[f * STEPS + Math.floor(t)], b = BASE[f * STEPS + Math.min(STEPS - 1, Math.floor(t) + 1)], u = t - Math.floor(t); c = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]; }
+      bd[o] = c[0]; bd[o + 1] = c[1]; bd[o + 2] = c[2]; bd[o + 3] = 255; }
+    bctx.putImageData(img, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(baseC, 0, 0, gw, gh, 0, 0, gw * cw, gh * cw);
+    // 2. the hairs on top, their hues spread over 30 degrees round the base
+    if (!window.PTS) { window.PTS = []; window.PTS2 = []; for (let Y = -6; Y < H + 6; Y += 6) for (let X = -6; X < W + 6; X += 6) PTS2.push([X + vr() * 9, Y + vr() * 9]); for (let Y = -STEP; Y < H + STEP; Y += STEP) for (let X = -STEP; X < W + STEP; X += STEP) PTS.push([X + vr() * STEP * 1.5, Y + vr() * STEP * 1.5]); }
+    for (const set of [PTS, PTS2]) for (const [jx, jy] of set) {
+      const cx = Math.min(gw - 1, Math.max(0, Math.floor(jx / cw))), cy = Math.min(gh - 1, Math.max(0, Math.floor(jy / cw))), f = fam(cx, cy); if (f < 0) continue;
+      const kz = ksz(cx, cy); if (set === PTS2 && kz > 0.8) continue; // small marks need more of them to cover
+      const t = lit(cx, cy), k = key(f, t), F = FAMS[f], sp = 18 * F.size * kz;
+      ctx.globalAlpha = 0.22; ctx.drawImage(RAMPSPR[k][(cx + cy + boil) % 3], jx - sp / 2, jy - sp / 2, sp, sp);
+      const P = big[k] || (big[k] = new Path2D()), n = F.hairs + 4;
+      for (let h = 0; h < n; h++) { const a = rnd() * 6.283, len = 17 * F.size * kz * (0.35 + 0.65 * rnd()); P.moveTo(jx, jy); P.lineTo(jx + Math.cos(a) * len, jy + Math.sin(a) * len); }
+    }
+    ctx.globalAlpha = 1; ctx.lineCap = 'round'; ctx.lineWidth = 0.75;
+    for (const k in big) { ctx.strokeStyle = RAMPCOL[k](0.92); ctx.stroke(big[k]); }
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { // edges and small things, in tight little bursts
+      const f = fam(x, y); if (f < 0) continue; const t = lit(x, y), F = FAMS[f];
+      const edge = f !== fam(x + 1, y) || f !== fam(x, y + 1) || f !== fam(x - 1, y) || f !== fam(x, y - 1) || Math.abs(t - lit(x + 1, y)) + Math.abs(t - lit(x, y + 1)) > 0.2 || F.always;
+      if (!edge) continue; const k = key(f, t), X = x * cw + cw / 2 + (hash(x, y) - 0.5) * 3, Y = y * cw + cw / 2 + (hash(y, x) - 0.5) * 3;
+      if ((x + y) & 1) continue; ctx.globalAlpha = 0.5; ctx.drawImage(RAMPSPR[k][(x + boil) % 3], X - 3, Y - 3, 6, 6); ctx.globalAlpha = 1;
+      const P = fineP[k] || (fineP[k] = new Path2D());
+      for (let h = 0; h < 6; h++) { const a = rnd() * 6.283, len = 2 + rnd() * 5; P.moveTo(X, Y); P.lineTo(X + Math.cos(a) * len, Y + Math.sin(a) * len); }
+    }
+    ctx.lineWidth = 0.7; for (const k in fineP) { ctx.strokeStyle = RAMPCOL[k](0.92); ctx.stroke(fineP[k]); }
+    drawDetail(rnd);
+  } else
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = (y * gw + x) * 4, r = px[i], g = px[i + 1], b = px[i + 2], L = Math.pow(Math.max(r, g, b) / 255, 0.8); if (L < 0.035) continue;
+    let ink = inkOf(r, g, b); const X = x * cw + cw / 2, Y = y * ch + ch / 2, h = hash(x, y);
+    if (mode === 'A') { // one bit: a dot is there or it is not; the dot is a burst of hairs
+      if (L * 64 <= BAYER[(y & 7) * 8 + (x & 7)] + 0.5) continue; const s = 9; ctx.drawImage(SPR[ink][(x + y + boil) % 3], X - s / 2, Y - s / 2, s, s);
+    } else if (mode === 'B') { // a character grid; behind each character, a faint burst that glows like phosphor
+      if (ink === 'cream' && L < 0.3) ink = 'teal'; const s = 6 + L * 18; ctx.globalAlpha = 0.28; ctx.drawImage(SPR[ink][(x + boil) % 3], X - s / 2, Y - s / 2, s, s); ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgb(${INK[ink].join(',')})`; ctx.fillText(RAMP[Math.min(RAMP.length - 1, Math.floor(L * RAMP.length))], X, Y);
+    } else { // halftone: every cell has a burst, and its size is the tone; lit is cream, shadow is teal
+      if (ink === 'cream' && L < 0.3) ink = 'teal'; const s = cw * (0.5 + 1.75 * L); ctx.drawImage(SPR[ink][(x * 3 + y + boil) % 3], X - s / 2 + (h - 0.5) * 2.4, Y - s / 2 + (hash(y, x) - 0.5) * 2.4, s, s);
     }
   }
-  if (!ptr.down && s.grab) {
-    if (s.grab === 'tw') {
-      const [dist, u] = nearestStrap(s.tw[0], s.tw[1]);
-      if (dist < 52) { s.placedU = u; const q = bez(STRAP, u); s.tw[0] = q[0]; s.tw[1] = q[1]; sfx.place(); events.push({ placed: +u.toFixed(3) }); if (bridged()) say('镊子搭在了表带的裂口上。'); }
-      else { s.tw[1] = Math.max(450, s.tw[1]); s.twFree = [s.tw[0], s.tw[1]]; }
-    }
-    s.grab = null;
-  }
-  if (s.grab === 'knob') {
-    const a = Math.atan2(ptr.y - KNOB[1], ptr.x - KNOB[0]); let da = a - s.grabA; if (da > Math.PI) da -= 6.2832; if (da < -Math.PI) da += 6.2832;
-    s.grabA = a; if (Math.hypot(ptr.x - KNOB[0], ptr.y - KNOB[1]) > 14) turn += da / (6.2832 * tune.turns_to_enter);
-  }
-  if (s.grab === 'tw') { s.tw[0] = Math.max(40, Math.min(W - 40, ptr.x)); s.tw[1] = Math.max(430, Math.min(H - 20, ptr.y)); }
-  const before = s.depth; s.depth = clamp01(s.depth + turn);
-  if (s.depth !== before) { s.clickT += Math.abs(s.depth - before); if (s.clickT > 0.02) { s.clickT = 0; sfx.click(); } }
-  if (s.side === 'shop' && s.depth >= tune.inside_reach) {
-    s.side = 'inside'; s.trips++; events.push({ side: 'inside', trips: s.trips });
-    if (!s.entered) { s.entered = true; say('你站在表里面了。雪停在半空，谁也不动。'); }
-  } else if (s.side === 'inside' && s.depth <= tune.shop_reach) { s.side = 'shop'; s.trips++; events.push({ side: 'shop', trips: s.trips }); }
-  // --- shop: the crown winds the spring, unless the gear inside is jammed ---
-  const act = down.has('Space');
-  if (shop && (s.grab === 'crown' || act)) {
-    if (s.clumps > 0) { if (s.shake <= 0) { s.shake = 0.35; sfx.stuck(); } say('表冠拧不动。里面有什么东西卡着。'); }
-    else if (s.spring < 1) { s.spring = Math.min(1, s.spring + tune.wind_rate * dt); s.tickT += dt; if (s.tickT > 0.09) { s.tickT = 0; sfx.tick(); } if (s.spring >= 1) say('发条上满了。'); }
-  }
-  // --- inside: dig the snow out of the gear ---
-  if (inside) {
-    let k = s.grab && s.grab.startsWith('dig') ? Number(s.grab[3]) : -1;
-    if (k < 0 && act) k = s.dig.findIndex(v => v < 1);
-    if (k >= 0 && s.dig[k] < 1) {
-      const was = s.dig[k]; s.dig[k] = Math.min(1, s.dig[k] + dt / tune.dig_time);
-      if (Math.floor(was * 3) !== Math.floor(s.dig[k] * 3)) sfx.dig();
-      if (s.dig[k] >= 1) { s.clumps--; s.grab = null; events.push({ dug: k, left: s.clumps }); if (s.clumps === 0) { sfx.free(); say('齿轮松了。可是它还是不转：发条是空的。'); } }
-    }
-  }
-  // --- inside: time only moves while you are in there, the spring is wound and the gear is free ---
-  s.running = false;
-  if (inside && !s.arrived && s.clumps === 0) {
-    if (s.spring > 0) {
-      const next = s.walkU + tune.walk_speed * dt, edge = tune.gap_u - 0.045;
-      if (!bridged() && next > edge && s.walkU <= tune.gap_u) { if (!s.blocked) { s.blocked = true; events.push({ blocked: true }); } say('路断了。他停在裂缝前面，过不去。'); }
-      else {
-        s.running = true; s.blocked = false; s.walkU = next; s.spring = Math.max(0, s.spring - dt / tune.spring_seconds);
-        s.clock += dt * 1.1; s.gearA += dt * 0.5; s.snowT += dt; s.stepT += dt; if (s.stepT > 0.42) { s.stepT = 0; sfx.step(); }
-        if (s.msg.startsWith('你站在') || s.msg.startsWith('齿轮松了') || s.msg.startsWith('路断了')) say('雪落下来了。他开始走。');
-        if (s.walkU >= 0.965) { s.arrived = true; s.gained = '他走到了'; s.score = s.trips; sfx.arrive(); events.push({ arrived: true }); say('他走到了。门口的灯亮了，有人在等他。'); }
-        else if (s.spring <= 0) say('发条走完了，时间又停了。');
-      }
-    } else if (s.msg.startsWith('你站在') && s.msgT > 6) say('左边有一个很大的齿轮，齿缝里塞着雪。');
-  }
-  // --- the end: turn back out yourself, and he is himself again ---
-  if (s.arrived) {
-    const target = 1 - smooth((s.depth - 0.05) / 0.6); s.human = Math.max(s.human, target);
-    if (s.depth <= 0.02) {
-      if (s.endT === 0) { sfx.back(); say('雪从他头上化掉了。“……想起来了。那天晚上，我走到了。她在门口等我。”'); }
-      s.endT += dt; if (s.endT > tune.end_pause) scene = 'results';
-    }
-  }
-  s.hot = hotAt(ptr.x, ptr.y);
+  // phosphor bloom, scanlines for the character mode, vignette
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = mode === 'B' ? 0.5 : mode === 'D' ? 0 : 0.28; ctx.filter = 'blur(7px)'; ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  if (mode === 'B') { ctx.fillStyle = 'rgba(0,0,0,0.22)'; for (let y = 0; y < H; y += 3) ctx.fillRect(0, y, W, 1); }
+  const v = ctx.createRadialGradient(W / 2, H / 2, 280, W / 2, H / 2, 800); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,6,8,0.75)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
 }
-function hotAt(x, y) {
-  const s = state, near = (a, b, r) => Math.hypot(x - a, y - b) < r;
-  if (near(KNOB[0], KNOB[1], 100)) return true;
-  if (s.depth <= tune.shop_reach) return near(WATCH[0] + 112, WATCH[1], 46) || near(s.tw[0], s.tw[1], 62);
-  if (s.depth >= tune.inside_reach) for (let k = 0; k < 3; k++) if (s.dig[k] < 1) { const c = clumpIn(k); if (near(c[0], c[1], 48)) return true; }
-  return false;
-}
-
-// ---- Drawing -----------------------------------------------------------------------------
-let bgShop, bgInside;
-function makeBg(key, lamp) {
-  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), keep = ctx0;
-  g.fillStyle = hsl(PAL[key][0], PAL[key][1], PAL[key][2] - 3); g.fillRect(0, 0, W, H);
-  for (let y = 0; y < H; y += 15) for (let x = 0; x < W; x += 15) { const sh = Math.min(3, Math.floor(y / H * 2.2 + vr() * 1.6)), r = 22; g.drawImage(sprites[key][3 - sh][Math.floor(vr() * 3)], x + vr() * 15 - r, y + vr() * 15 - r, r * 2, r * 2); }
-  if (lamp) { const l = g.createRadialGradient(150, 40, 0, 150, 40, 560); l.addColorStop(0, hsl(30, 100, 56, 0.4)); l.addColorStop(1, hsl(30, 100, 56, 0)); g.fillStyle = l; g.fillRect(0, 0, W, H); }
-  return c;
-}
-const ctx0 = ctx;
-function ensureBg() { if (!bgShop) { bgShop = makeBg('wall', true); bgInside = makeBg('sky', false); } }
-function posOf(o, k, d, out) { // where mark k of object o is at depth d, and which side's colour it wears
-  const sp = tune.melt_spread, tp = clamp01((d - o.delay[k] * sp) / (1 - sp)), e = tp * tp * (3 - 2 * tp);
-  let a, b; const s = state;
-  if (o === O.strap) { const [u, v, rimmed] = o.uv[k]; a = strapPt(u, v); b = roadPt(u, v); a[2] = b[2] = rimmed ? 1.3 : (v + 1) / 3; }
-  else { a = o.s[k]; b = o.i[k]; }
-  let ax = a[0], ay = a[1], bx = b[0], by = b[1];
-  if (o === O.head && s.human > 0) { const h = o.human[k], m = smooth(s.human * 1.4 - o.delay[k] * 0.4); ax = lerp(ax, h[0], m); ay = lerp(ay, h[1], m); }
-  if (o.spin && s.gearA) { const dx = bx - GEARC[0], dy = by - GEARC[1], c = Math.cos(s.gearA), n = Math.sin(s.gearA); bx = GEARC[0] + dx * c - dy * n; by = GEARC[1] + dx * n + dy * c; }
-  if (o === O.crown && s.shake > 0) ax += Math.sin(s.t * 70) * 4;
-  const bump = Math.sin(Math.PI * tp) * tune.melt_scatter * o.amp[k];
-  out[0] = ax + (bx - ax) * e + Math.cos(o.ang[k]) * bump; out[1] = ay + (by - ay) * e + Math.sin(o.ang[k]) * bump;
-  out[2] = tp; out[3] = tp < 0.5 ? a[2] : b[2];
-}
-const tmp = [0, 0, 0, 0];
-function drawObj(o, d) {
-  const s = state, gap = tune.gap_u;
-  for (let k = 0; k < o.n; k++) {
-    if (o === O.strap && Math.abs(o.uv[k][0] - gap) < 0.03) continue; // the rip in the strap is the break in the road
-    posOf(o, k, d, tmp); const tp = tmp[2];
-    let key = tp < 0.5 ? o.ks : o.ki;
-    if (o === O.head && tp < 0.5 && s.human > 0 && smooth(s.human * 1.4 - o.delay[k] * 0.4) > 0.5) key = o.human[k][1] < 96 ? 'hair' : 'skin';
-    const e = tp * tp * (3 - 2 * tp), sz = lerp(o.szS || 1, o.szI || 1, e);
-    tuft(key, tmp[0], tmp[1], sz * o.size[k] * (1 + 0.45 * Math.sin(Math.PI * tp)), Math.floor(tmp[3] * 3.2 + (o.size[k] - 0.85) * 2.2), k);
-  }
-}
-function centre(d) { const e = smooth((d - 0.12) / 0.76); return [lerp(WATCH[0], MOON[0], e), lerp(WATCH[1], MOON[1], e), lerp(74, 80, e), e]; }
-function drawHands(d) {
-  const s = state, [cx, cy, r] = centre(d), m = s.clock % 60, h = s.clock / 60;
-  const am = m / 60 * 6.2832 - Math.PI / 2, ah = (h % 12) / 12 * 6.2832 - Math.PI / 2, key = s.running ? 'gold' : 'ink';
-  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832; tuftLine('ink', cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8, cx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9, i % 3 ? 0.12 : 0.18); }
-  tuftLine('ink', cx, cy, cx + Math.cos(ah) * r * 0.5, cy + Math.sin(ah) * r * 0.5, 0.26);
-  tuftLine(key, cx, cy, cx + Math.cos(am) * r * 0.76, cy + Math.sin(am) * r * 0.76, 0.2); tuft('ink', cx, cy, 0.3, 2);
-  // the spring: twelve marks round the case, gold while wound
-  const lit = Math.ceil(s.spring * 12 - 0.001), rr = lerp(118, 124, centre(d)[3]);
-  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832 - Math.PI / 2; tuft(i < lit ? 'gold' : 'dim', cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, i < lit ? 0.42 : 0.22, 1, i); }
-}
-function drawFray(d) { // the torn ends of the strap
-  if (d > 0.3) return; ctx.globalAlpha = 1 - d / 0.3; const g = tune.gap_u;
-  for (const sgn of [-1, 1]) for (let j = -3; j <= 3; j++) { const a = strapPt(g + sgn * 0.031, j / 3), b = strapPt(g + sgn * (0.012 + ((j + 7) * 37 % 10) / 900), j / 3 + sgn * 0.12); tuftLine('dial', a[0], a[1], b[0], b[1], 0.1, 1); }
-  ctx.globalAlpha = 1;
-}
-function drawCrack(d) { // in the shop a few dark threads at the rip; inside, a fissure across the road
-  const u = tune.gap_u, a = strapPt(u, 0), b = roadPt(u, 0), e = smooth((d - 0.2) / 0.6);
-  const cx = lerp(a[0], b[0], e), cy = lerp(a[1], b[1], e), ang = lerp(a[2], b[2], e) + Math.PI / 2, len = lerp(24, 120, e), wid = lerp(0.16, 0.5, e);
-  for (let i = -16; i <= 16; i++) { const t = i / 16, wob = Math.sin(i * 1.7) * lerp(3, 12, e); tuft('crack', cx + Math.cos(ang) * len * t + Math.cos(ang + 1.57) * wob, cy + Math.sin(ang) * len * t * 0.6 + Math.sin(ang + 1.57) * wob, wid * (1 - Math.abs(t) * 0.5), 2, i + 6); }
-}
-function drawTweezers(d, at) { // steel tweezers in the shop; inside, wherever they lie is where they are: a plank
-  const s = state, e = smooth((d - 0.15) / 0.7);
-  let sx, sy, sa, ix, iy, ia, il;
-  if (at) { [sx, sy, sa] = at; ix = sx; iy = sy; ia = sa; il = 68; }
-  else if (s.placedU !== null && s.grab !== 'tw') { const p = strapPt(s.placedU, 0), q = roadPt(s.placedU, 0); sx = p[0]; sy = p[1]; sa = p[2]; ix = q[0]; iy = q[1]; ia = q[2]; il = lerp(62, 30, s.placedU); }
-  else { sx = s.tw[0]; sy = s.tw[1]; sa = s.tw[2]; ix = sx; iy = 545 + (sy - 430) * 0.58; ia = sa; il = 40; }
-  const x = lerp(sx, ix, e), y = lerp(sy, iy, e), a = lerp(sa, ia, e), L = lerp(68, il, e), key = e < 0.5 ? 'steel' : 'plank', c = Math.cos(a), n = Math.sin(a);
-  for (let i = 0; i <= 44; i++) for (const w of [-1, 1]) { // two prongs joined at one end; inside, the two rails of a plank
-    const t = i / 44, l = (t * 2 - 1) * L, off = w * lerp(1.5 + t * 10, roadHalf(s.placedU || 0.5) * 0.85, e);
-    tuft(key, x + c * l - n * off, y + n * l + c * off, lerp(0.2, 0.3, e), w < 0 ? 0 : 2, i);
-    if (e > 0.5 && i % 6 === 0) tuftLine(key, x + c * l - n * off, y + n * l + c * off, x + c * l + n * off, y + n * l - c * off, 0.26, 1);
-  }
-}
-const LUMP = sample(P(p => { p.moveTo(-24, 8); p.bezierCurveTo(-28, -14, -10, -22, 0, -18); p.bezierCurveTo(14, -26, 28, -10, 24, 8); p.bezierCurveTo(10, 16, -12, 16, -24, 8); p.closePath(); }), [-28, -24, 56, 40], 4, 4).map(q => [q[0], q[1], q[2]]);
-function drawClumps(d) {
-  const s = state, e = smooth((d - 0.1) / 0.8);
-  if (e > 0.6) { ctx.globalAlpha = (e - 0.6) / 0.4; for (let i = 0; i < 8; i++) { const a = i / 8 * 6.2832 + s.gearA; tuft('halo', GEARC[0] + Math.cos(a) * 46, GEARC[1] + Math.sin(a) * 46, 0.9, 3, i); tuft('halo', GEARC[0] + Math.cos(a) * 96, GEARC[1] + Math.sin(a) * 96, 0.55, 3, i); } ctx.globalAlpha = 1; }
-  for (let k = 0; k < 3; k++) {
-    if (s.dig[k] >= 1) continue; const c = clumpIn(k), a = CLUMPS[k].s, f = s.dig[k];
-    const x = lerp(a[0], c[0], e), y = lerp(a[1], c[1], e) + f * f * 70, size = lerp(0.45, 1.2, e) * (1 - f * 0.5);
-    ctx.globalAlpha = 1 - f * 0.7;
-    for (let i = 0; i < LUMP.length; i++) tuft('snow', x + LUMP[i][0] * size, y + LUMP[i][1] * size, 0.26 * Math.max(0.6, size), Math.floor(LUMP[i][2] * 3.2), i + k);
-    ctx.globalAlpha = 1;
-  }
-}
-function figure(parts) { // [path, bbox, colour key, leg side] to a cloud of fine marks; origin at the feet, about 110 tall
-  const out = []; for (const [path, bb, key, leg] of parts) for (const q of sample(path, bb, 3.2, 3)) out.push([q[0], q[1], key, q[2], leg || 0]); return out;
-}
-const R4 = (x, y, w, h, r = 3) => [P(p => p.roundRect(x, y, w, h, r)), [x, y, w, h]];
-const FIG = {
-  walker: figure([[...R4(-11, -36, 9, 36), 'ink', -1], [...R4(2, -36, 9, 36), 'ink', 1],
-    [P(p => { p.moveTo(-15, -30); p.lineTo(-12, -84); p.lineTo(12, -84); p.lineTo(15, -30); p.closePath(); }), [-15, -84, 30, 54], 'halo'],
-    [...R4(10, -76, 20, 7), 'halo'], [...R4(-13, -90, 26, 9, 4), 'dial'],
-    [P(p => p.arc(0, -100, 10, 0, 7)), [-10, -110, 20, 20], 'skin'], [P(p => { p.moveTo(-13, -104); p.quadraticCurveTo(0, -124, 13, -104); p.closePath(); }), [-13, -122, 26, 18], 'ink']]),
-  waiter: figure([[P(p => { p.moveTo(-20, 0); p.lineTo(-10, -84); p.lineTo(10, -84); p.lineTo(20, 0); p.closePath(); }), [-20, -84, 40, 84], 'coat'],
-    [...R4(-30, -74, 22, 7), 'coat'], [P(p => p.arc(0, -96, 10, 0, 7)), [-10, -106, 20, 20], 'skin'],
-    [P(p => { p.arc(0, -100, 12, Math.PI, 0); p.closePath(); }), [-12, -112, 24, 12], 'ink'], [P(p => p.arc(0, -114, 6, 0, 7)), [-6, -120, 12, 12], 'ink']]),
-};
-function drawPerson(x, y, sc, kind, lamp, bob) { // lamp: the light in the hand burns gold
-  const f = FIG[kind], sw = Math.sin(bob) * 5, up = Math.abs(Math.sin(bob)) * 2, hand = kind === 'walker' ? [34, -72] : [-34, -70];
-  for (let i = 0; i < f.length; i++) { const q = f[i]; tuft(q[2], x + (q[0] + q[4] * sw) * sc, y + (q[1] - (q[4] ? 0 : up)) * sc, 0.2 * sc, Math.floor(q[3] * 3.2), i); }
-  const hx = x + hand[0] * sc, hy = y + (hand[1] - up) * sc, a0 = ctx.globalAlpha;
-  if (lamp) { ctx.globalAlpha = a0 * 0.4; tuft('gold', hx, hy, 2.4 * sc, 0, 1); ctx.globalAlpha = a0; }
-  for (let i = 0; i < 7; i++) tuft(lamp ? 'gold' : 'dim', hx + Math.cos(i) * 4 * sc, hy + Math.sin(i) * 5 * sc, 0.24 * sc, i % 3, i);
-}
-const GATE = sample(P(p => { p.moveTo(884, 520); p.lineTo(884, 478); p.arc(906, 478, 22, Math.PI, 0); p.lineTo(928, 520); p.closePath(); }), [884, 456, 44, 64], 3.4, 3.4);
-function drawInsideFolk(d) {
-  const s = state, al = smooth((d - 0.5) / 0.35); if (al <= 0) return; ctx.globalAlpha = al;
-  for (let i = 0; i < GATE.length; i++) tuft(s.arrived ? 'gold' : 'ink', GATE[i][0], GATE[i][1], 0.22, s.arrived ? Math.floor(GATE[i][2] * 2) : 1, i); // the gate at the foot of the hill
-  drawPerson(966, 534, 0.76, 'waiter', s.arrived, 0);
-  const u = s.walkU, p = roadPt(u, 0), sc = lerp(1.4, 0.8, u);
-  drawPerson(p[0], p[1], sc, 'walker', s.running || s.arrived, s.running ? s.t * 9 : 0);
-  ctx.globalAlpha = 1;
-}
-function drawFlakes(d) {
-  const s = state, al = lerp(0.12, 0.95, smooth(d));
-  ctx.globalAlpha = al;
-  for (let i = 0; i < s.flakes.length; i++) { const f = s.flakes[i]; const y = (f[1] + s.snowT * 46 * f[2]) % 600, x = f[0] + Math.sin(f[3] * 6.28 + s.snowT * 1.3) * 10; tuft(d > 0.5 ? 'dial' : 'bench', x, y, 0.2 + f[2] * 0.14, 0, i); }
-  ctx.globalAlpha = 1;
-}
-function drawFace(d) {
-  const s = state, al = 1 - smooth(d / 0.35); if (al <= 0) return; ctx.globalAlpha = al;
-  const m = smooth(s.human * 1.4), y = lerp(112, 116, m);
-  for (let i = 0; i < 4; i++) { tuft('ink', 172 + Math.cos(i * 1.6) * 2, y + Math.sin(i * 1.6) * 2, 0.16, 1, i); tuft('ink', 208 + Math.cos(i * 1.6) * 2, y + Math.sin(i * 1.6) * 2, 0.16, 1, i); }
-  if (m > 0.5) { tuft('coat', 160, y + 14, 0.3, 0); tuft('coat', 220, y + 14, 0.3, 0, 1); }
-  ctx.strokeStyle = INKC; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath();
-  if (m > 0.5) ctx.arc(190, y + 14, 12, 0.25, Math.PI - 0.25); else { ctx.moveTo(180, y + 22); ctx.lineTo(200, y + 22); }
-  ctx.stroke();
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) tuft('gold', 194 + Math.cos(j * 1.26) * 4, 215 + i * 62 + Math.sin(j * 1.26) * 4, 0.16, 2, j);
-  ctx.globalAlpha = 1;
-}
-function drawKnob(d) {
-  const s = state, a = d * tune.turns_to_enter * 6.2832;
-  for (let i = 0; i < 40; i++) { const b = i / 40 * 6.2832; tuft('ink', KNOB[0] + Math.cos(b) * 50, KNOB[1] + Math.sin(b) * 50, 0.34, 2, i); }
-  for (let r = 0; r <= 45; r += 5) { const n = r ? Math.round(r * 1.3) : 1; for (let i = 0; i < n; i++) { const b = a + i / n * 6.2832; tuft('steel', KNOB[0] + Math.cos(b) * r, KNOB[1] + Math.sin(b) * r, 0.28, r > 36 ? 3 : r > 20 ? 1 : 0, i); } }
-  tuftLine('ink', KNOB[0] - Math.cos(a) * 36, KNOB[1] - Math.sin(a) * 36, KNOB[0] + Math.cos(a) * 36, KNOB[1] + Math.sin(a) * 36, 0.22);
-  // how far in you are: a ring of marks round the screw
-  for (let i = 0; i < 20; i++) { const b = i / 20 * 6.2832 - Math.PI / 2; tuft(i / 20 < d - 0.001 ? 'gold' : 'dim', KNOB[0] + Math.cos(b) * 66, KNOB[1] + Math.sin(b) * 66, 0.2, 1, i); }
-}
-function caption() {
-  const s = state; if (!s.msg) return; const lines = wrap(s.msg, 880, 26), h = lines.length * 36 + 24;
-  ctx.fillStyle = hsl(195, 70, 6, 0.78); ctx.beginPath(); ctx.roundRect(W / 2 - 470, 18, 940, h, 18); ctx.fill();
-  lines.forEach((l, i) => text(l, W / 2, 48 + i * 36, 26, s.msg.startsWith('提示') ? hsl(44, 100, 70) : CREAM));
-}
-let cache = null, cacheSig = '';
-function drawPlay() { // the fuzz is redrawn only when something moved; otherwise the last drawing is shown again
-  ensureBg(); const s = state, d = s.depth; boil = tune.boil_rate ? Math.floor(s.t * tune.boil_rate) % 3 : 0;
-  const sig = [canvas.width, d.toFixed(4), boil, s.gearA.toFixed(3), s.human.toFixed(3), s.shake > 0 ? s.t : 0, s.tw[0] | 0, s.tw[1] | 0, s.placedU, s.dig.map(v => v.toFixed(2)), s.spring.toFixed(3), s.walkU.toFixed(4), s.snowT.toFixed(2), s.arrived, s.running, tune.hair_size, tune.melt_spread, tune.melt_scatter].join('|');
-  if (!cache || cache.width !== canvas.width || cache.height !== canvas.height) { cache = document.createElement('canvas'); cache.width = canvas.width; cache.height = canvas.height; cacheSig = ''; }
-  if (sig !== cacheSig) { cacheSig = sig; const main = ctx; ctx = cache.getContext('2d'); ctx.setTransform(main.getTransform()); drawWorld(); ctx = main; }
-  ctx.drawImage(cache, 0, 0, W, H);
-  const glint = (x, y, r) => { for (let i = 0; i < 9; i++) { const a = i / 9 * 6.2832 + s.t * 0.9; ctx.globalAlpha = 0.45 + 0.4 * Math.sin(s.t * 3 + i * 1.3); tuft('gold', x + Math.cos(a) * r, y + Math.sin(a) * r, 0.14, 0, i); } ctx.globalAlpha = 1; };
-  if (scene === 'play') {
-    if (!s.entered || s.arrived) glint(KNOB[0], KNOB[1], 82);
-    if (d <= tune.shop_reach && !s.arrived) { if (s.spring < 1) glint(WATCH[0] + 116, WATCH[1], 38); if (!bridged() && s.grab !== 'tw') glint(s.tw[0], s.tw[1], 30); if (!bridged()) glint(...strapPt(tune.gap_u, 0).slice(0, 2), 26); }
-    if (d >= tune.inside_reach) for (let k = 0; k < 3; k++) if (s.dig[k] < 1) { const c = clumpIn(k); glint(c[0], c[1], 34); }
-  }
-  text(d <= tune.shop_reach ? '店里' : d >= tune.inside_reach ? '表里' : '……', KNOB[0], KNOB[1] - 92, 22, CREAM);
-  text('H 提示', W - 24, 30, 20, hsl(186, 34, 70), 'right');
-  canvas.style.cursor = s.hot ? 'pointer' : 'default';
-}
-function drawWorld() {
-  const s = state, d = s.depth;
-  ctx.drawImage(bgShop, 0, 0); ctx.globalAlpha = smooth(d); ctx.drawImage(bgInside, 0, 0); ctx.globalAlpha = 1;
-  const inside = d >= 0.5, list = objs.slice().sort((a, b) => inside ? a.zi - b.zi : a.zs - b.zs);
-  for (const o of list) {
-    if (o === O.crack) { drawCrack(d); drawFray(d); if (inside) drawTweezers(d); continue; }
-    drawObj(o, d);
-    if (o === O.dial) drawHands(d);
-    if (o === O.crown && d < 0.25) { ctx.globalAlpha = 1 - d * 4; const sx = s.shake > 0 ? Math.sin(s.t * 70) * 4 : 0; for (let i = 0; i < 5; i++) tuftLine('ink', 742 + sx, 530 + i * 9, 770 + sx, 530 + i * 9, 0.1, 2); ctx.globalAlpha = 1; }
-    if (o === O.head) drawFace(d);
-  }
-  drawClumps(d); if (!inside) drawTweezers(d);
-  drawInsideFolk(d); drawFlakes(d); drawKnob(d);
-  if (d < 1) { const l = ctx.createRadialGradient(150, 40, 0, 150, 40, 520); l.addColorStop(0, hsl(30, 100, 58, 0.22 * (1 - d))); l.addColorStop(1, hsl(30, 100, 58, 0)); ctx.fillStyle = l; ctx.fillRect(0, 0, W, H); }
-  const v = ctx.createRadialGradient(W / 2, H / 2, 300, W / 2, H / 2, 780); v.addColorStop(0, 'rgba(0,10,14,0)'); v.addColorStop(1, 'rgba(0,10,14,0.6)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
-}
-const scenes = {
-  figures: {
-    update(dt) { state.t += dt; },
-    draw() {
-      ensureBg(); ctx.drawImage(bgShop, 0, 0); const s = state, keep = s.human;
-      const fig = (dx, label, f) => { ctx.save(); ctx.translate(dx, 0); f(); ctx.restore(); text(label, dx + 190, 520, 24, CREAM); };
-      s.human = 0; fig(0, '客人（头上是雪）', () => { drawObj(O.coat, 0); drawObj(O.head, 0); drawFace(0); });
-      s.human = 1; fig(250, '客人（变回来）', () => { drawObj(O.coat, 0); drawObj(O.head, 0); drawFace(0); });
-      s.human = keep;
-      drawPerson(720, 480, 1.5, 'walker', true, 0); text('路上的人', 720, 520, 24, CREAM);
-      drawPerson(900, 480, 1.5, 'waiter', false, 0); text('等的人', 900, 520, 24, CREAM);
-      drawTweezers(0, [1090, 400, -0.3]); text('镊子', 1090, 520, 24, CREAM);
-      for (let i = 0; i < 6; i++) tuft('snow', 1090 + Math.cos(i * 1.05) * 16, 300 + Math.sin(i * 1.05) * 11, 1, i % 3, i); text('雪块', 1090, 345, 24, CREAM);
-    },
-  },
-  title: {
-    update(dt) { state.t += dt; if (pressed('Enter') || pressed('Space') || ptr.hit) { reset(); scene = 'play'; } },
-    draw() {
-      drawPlay(); ctx.fillStyle = hsl(195, 70, 6, 0.72); ctx.fillRect(0, 0, W, H);
-      text(TITLE, W / 2, 230, 68, CREAM, 'center', '600');
-      text('一个小测试：拧着拧着，掉进手表里', W / 2, 300, 26, hsl(44, 100, 70));
-      CONTROLS.forEach((c, i) => text(c, W / 2, 390 + i * 42, 24, hsl(186, 34, 78)));
-      text('点一下，或按回车开始', W / 2, H - 90, 28, CREAM);
-    },
-  },
-  play: { update: updatePlay, draw() { drawPlay(); caption(); } },
-  results: {
-    update(dt) { state.t += dt; if (pressed('KeyR') || pressed('Enter')) { reset(); scene = 'play'; } },
-    draw() {
-      drawPlay(); ctx.fillStyle = hsl(195, 70, 6, 0.7); ctx.fillRect(0, 380, W, 250);
-      text(state.gained || '试玩结束', W / 2, 440, 52, hsl(44, 100, 70), 'center', '600');
-      text(`这一局你进出了 ${state.trips} 次`, W / 2, 506, 28, CREAM);
-      text('小测试到这里。拧进去、退出来的时候，是你在动，还是在看？', W / 2, 554, 24, hsl(186, 34, 78));
-      text('R 再来一次', W / 2, 598, 24, CREAM);
-    },
-  },
-};
-
-// ---- Loop: fixed step, frame time clamped ---------------------------------------------
-function step() {
-  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
-  scenes[scene].update(STEP); hit.clear(); ptr.hit = false; ptr.up = false;
-}
-let last, acc = 0, ALPHA = 1; // ALPHA: how far the frame is between the last two steps
-function tick() {
-  const now = clock.now();
-  acc += Math.min(now - last, 0.25); last = now; // a stall never fast-forwards the game
-  while (acc >= STEP) { step(); acc -= STEP; }
-  ALPHA = acc / STEP; // draw between steps, so the view never judders
-  drawFrame();
-}
-function drawFrame() { scenes[scene].draw(); }
-function frame() { tick(); requestAnimationFrame(frame); }
-// A headless browser on a time budget runs timers but almost no animation frames: a timer
-// ticks when no frame has come for 100 ms on a visible page; a hidden tab stays paused.
-function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
-
-// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
-window.game = {
-  get scene() { return scene; },
-  get state() { return state; },
-  press(code) { hit.add(code); },
-  hold(code, on) { on ? down.add(code) : down.delete(code); },
-  get events() { return events; }, // the loop steps; a check empties it
-  step(n = 1, draw = true, alpha = 1) {
-    for (let i = 0; i < n; i++) step();
-    if (draw) { ALPHA = alpha; drawFrame(); }
-  },
-};
-
+// ================= the game =================
+const STEP = 1 / 60, events = [], keys = {};
+let sceneName = 'title', dirty = true, lastR = -1e9, lastSig = '', acc = 0, prevTs = 0, costs = [];
+const s = {};
+function reset() { Object.assign(s, { t: 0, lumps: [1, 1, 1], dig: -1, spring: 0, wind: false, placed: false, holding: false, tw: { x: -3.1, z: 1.15 }, u: 0.3, arrived: false, melt: 0, doneT: 0, jam: 0, clock: 0, spin: 0, msg: '', msgT: 0, hintLv: 0, knob: false, moving: false, tried: false, stuck: false }); depth = 0; }
 reset();
-scene = params.get('scene') || 'title';
-last = clock.now();
-if (params.get('manual') === '1') drawFrame();
-else { requestAnimationFrame(frame); setInterval(timer, 50); }
-</script>
-</body>
-</html>
+SNOWHEAD.userData.s0 = SNOWHEAD.scale.clone();
+const say = (m, sec) => { s.msg = m; s.msgT = sec || 4; };
+const ev = n => { events.push({ t: +s.t.toFixed(2), n }); };
+const cleared = () => s.lumps.every(l => l <= 0), inShop = () => depth < tune.shop_reach, inWatch = () => depth > tune.inside_reach;
+// ---- sound: small and soft ----
+let AC = null; function beep(f, d, type, v) { if (!AC) return; const o = AC.createOscillator(), g = AC.createGain(); o.type = type || 'sine'; o.frequency.value = f; g.gain.value = (v || 0.2) * tune.volume; g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + d); o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + d); }
+// ---- where things are on the screen ----
+const V = new THREE.Vector3(), V2 = new THREE.Vector3();
+function scr(x, y, z) { V.set(x, y, z).project(cam); return V.z > 1 ? null : [(V.x + 1) / 2 * W, (1 - V.y) / 2 * H]; }
+function camNow() { setCam(); cam.updateMatrixWorld(); }
+function at(name) { camNow(); if (name === 'crown') return scr(0, -0.08, -1.52); if (name === 'tweezers') return scr(s.tw.x, -0.26, s.tw.z); if (name === 'dial') return scr(0, 0, 0); if (name === 'knob') return [KNOB.x, KNOB.y];
+  if (name.startsWith('lump')) { const o = LUMPS[+name[4]]; o.getWorldPosition(V2); return scr(V2.x, V2.y, V2.z); } return null; }
+function onPlane(px, py, y) { camNow(); V.set(px / W * 2 - 1, 1 - py / H * 2, 0.5).unproject(cam).sub(cam.position).normalize(); const k = (y - cam.position.y) / V.y; return k > 0 ? { x: cam.position.x + V.x * k, z: cam.position.z + V.z * k } : null; }
+const near = (p, x, y, r) => p && Math.hypot(p[0] - x, p[1] - y) < (r || tune.touch_radius);
+const KNOB = { x: 1172, y: 612, r: 60, a: 0 };
+// ---- the hand ----
+function down(x, y) {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } }
+  if (sceneName === 'title') { sceneName = 'play'; ev('start'); say('表停了。客人说：它停在我到不了的地方。', 5); return; }
+  if (sceneName === 'results') { reset(); sceneName = 'play'; ev('again'); return; }
+  if (Math.hypot(x - KNOB.x, y - KNOB.y) < KNOB.r + 26) { s.knob = true; KNOB.a = Math.atan2(y - KNOB.y, x - KNOB.x); return; }
+  if (inShop()) {
+    if (!s.placed && near(at('tweezers'), x, y, 70)) { s.holding = true; beep(900, 0.08, 'triangle', 0.1); return; }
+    if (near(at('crown'), x, y)) { s.tried = true;
+      if (!cleared()) { s.jam = 0.45; s.stuck = true; say('表冠拧不动。里面好像卡了东西。'); beep(140, 0.2, 'square', 0.12); ev('jam'); } else { s.wind = true; ev('wind'); } return; }
+  } else if (inWatch()) {
+    for (let i = 0; i < 3; i++) if (s.lumps[i] > 0 && near(at('lump' + i), x, y)) { s.dig = i; return; }
+  }
+}
+function move(x, y) {
+  if (s.knob) { const a = Math.atan2(y - KNOB.y, x - KNOB.x); let d = a - KNOB.a; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; KNOB.a = a; depth = Math.max(0, Math.min(1, depth + d / (2 * Math.PI * tune.turns_to_enter))); }
+  if (s.holding) { const p = onPlane(x, y, -0.26); if (p) { s.tw.x = Math.max(-12, Math.min(12, p.x)); s.tw.z = Math.max(-6, Math.min(8, p.z)); } }
+}
+function up() {
+  if (s.holding) { s.holding = false; if (Math.hypot(s.tw.x, s.tw.z) < tune.drop_radius) { s.placed = true; say('镊子横在了表盘上。'); beep(1300, 0.25, 'triangle', 0.15); ev('placed'); } }
+  s.knob = false; s.wind = false; s.dig = -1;
+}
+const P = e => { const r = out.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
+out.addEventListener('pointerdown', e => { out.setPointerCapture(e.pointerId); down(...P(e)); });
+out.addEventListener('pointermove', e => move(...P(e)));
+addEventListener('pointerup', up); addEventListener('pointercancel', up);
+addEventListener('wheel', e => { if (sceneName === 'play') depth = Math.max(0, Math.min(1, depth + e.deltaY * tune.wheel_turn)); e.preventDefault(); }, { passive: false });
+function press(k) { k = k.toLowerCase(); if (k === 'h' && sceneName === 'play') { s.hintLv = Math.min(2, s.hintLv + 1); say(hint(s.hintLv), 7); ev('hint' + s.hintLv); } if ((k === 'enter' || k === ' ') && sceneName !== 'play') down(0, 0); }
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (!e.repeat) press(e.key); }); addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+// ---- what to do next, said plainly; the second ask says more ----
+function hint(lv) {
+  if (s.arrived) return inShop() ? '看看客人。' : '他到了。把螺丝拧回店里看看。';
+  if (!cleared()) { if (!s.tried) return lv < 2 ? '表停了。试试表冠。' : '回到店里，按住表上那个黄铜的表冠。'; return lv < 2 ? '表冠卡住了。拧右下角的螺丝，进到表里看看。' : '拧到表里，按住齿轮上那三团雪，一团一团挖掉。'; }
+  const atGap = !s.placed && s.u >= tune.gap_u - 0.05;
+  if (atGap) return lv < 2 ? '路断了。表里的裂缝，在店里是表盘上的一道缝。' : '回到店里，把桌上的镊子拖到表盘上，搭住裂缝。';
+  if (s.spring <= 0) return lv < 2 ? '雪清掉了，表还没走。' : '回到店里，按住表冠上发条。';
+  return '表在走。拧进表里，看路上的人。';
+}
+// ---- one step of the world ----
+function update(dt) {
+  s.t += dt; if (sceneName !== 'play') return;
+  const turn = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0); if (turn) depth = Math.max(0, Math.min(1, depth + turn * tune.key_turn_rate * dt));
+  if (s.msgT > 0) s.msgT -= dt; if (s.jam > 0) s.jam -= dt;
+  if (s.dig >= 0 && inWatch() && s.lumps[s.dig] > 0) { s.lumps[s.dig] -= dt / tune.dig_time; if (s.lumps[s.dig] <= 0) { s.lumps[s.dig] = 0; beep(300 + s.dig * 80, 0.18, 'triangle', 0.2); ev('dug' + s.dig); s.dig = -1; s.hintLv = 0; if (cleared()) { say('齿轮松开了。'); ev('cleared'); } } }
+  if (s.wind && inShop() && cleared()) { const b = s.spring; s.spring = Math.min(1, s.spring + tune.wind_rate * dt); if (Math.floor(b * 12) !== Math.floor(s.spring * 12)) beep(520, 0.04, 'square', 0.08); }
+  const running = s.spring > 0 && cleared() && !s.wind;
+  if (running) { s.spring = Math.max(0, s.spring - dt / tune.spring_seconds); s.clock += dt; s.spin += dt * 0.9; if (Math.floor(s.clock) !== Math.floor(s.clock - dt)) beep(1500, 0.03, 'square', 0.04);
+    if (!s.arrived) { const lim = s.placed ? 1 : tune.gap_u - 0.05, b = s.u; s.u = Math.min(lim, s.u + tune.walk_speed * dt); s.moving = s.u > b;
+      if (!s.moving && !s.placed && !s.gapSaid) { s.gapSaid = true; say('路断了。他停在裂缝前面。'); ev('gap'); s.hintLv = 0; }
+      if (s.u >= 0.97) { s.arrived = true; s.moving = false; say('他走到了亮着灯的门口。', 6); beep(660, 0.5, 'sine', 0.2); beep(990, 0.7, 'sine', 0.15); ev('arrived'); } }
+    if (s.spring <= 0) { s.moving = false; if (!s.arrived) say('发条走完了。'); }
+  } else s.moving = false;
+  if (s.arrived && inShop()) { if (s.melt < 1) { s.melt = Math.min(1, s.melt + dt / tune.melt_time); if (s.melt >= 1) { say('雪化了。原来是他。', 6); ev('melted'); } } else { s.doneT += dt; if (s.doneT > tune.end_pause) { sceneName = 'results'; ev('results'); } } }
+}
+// ---- put the 3D things where the state says ----
+function applyScene() {
+  const jx = s.jam > 0 ? Math.sin(s.t * 70) * 0.06 : 0; CROWN.forEach(o => { o.position.x = o.userData.x0 + jx; });
+  const far = depth < 0.45; // from the shop the tweezers lie on the dial; from inside they are two rails over the crack
+  TWZ.forEach((o, i) => { o.userData.off = s.placed && !far; if (s.placed) o.position.set(0.2 + (i ? 0.09 : -0.09), 0.09, 0.1 + (i ? 0.1 : -0.1)); else o.position.set(s.tw.x, s.holding ? 0.25 : -0.26, s.tw.z + (i ? 0.13 : -0.13)); o.rotation.y = s.placed ? 0.75 : (i ? -0.07 : 0.07); });
+  RAILS.forEach(o => { o.userData.off = !s.placed || far; });
+  LUMPS.forEach((o, i) => { o.userData.off = s.lumps[i] <= 0; o.scale.setScalar(Math.max(0.05, s.lumps[i])); });
+  gear.rotation.z = s.spin;
+  const [x0, z0] = roadPt(0.3), [x1, z1] = roadPt(s.u), bob = s.moving ? Math.abs(Math.sin(s.clock * 9)) * 0.006 : 0; WALKER.forEach(o => { o.position.copy(o.userData.p0); o.position.x += x1 - x0; o.position.z += z1 - z0; o.position.y += bob; });
+  HOURH.rotation.z = 3.68 - s.clock * 0.02; MINH.rotation.z = 2.63 - s.clock * 0.25;
+  SNOWHEAD.userData.off = s.melt >= 1; SNOWHEAD.scale.copy(SNOWHEAD.userData.s0).multiplyScalar(Math.max(0.02, 1 - s.melt));
+  scene.traverse(o => { if (o.isMesh) o.visible = !o.userData.off; });
+}
+function renderWorld(ts) { const t0 = performance.now(); T = s.t; applyScene(); frame(); lastR = ts; dirty = false; costs.push(performance.now() - t0); if (costs.length > 3) costs.shift();
+  if (costs.length === 3 && Math.min(...costs) > 150 && QCW < 5 && !Q.get('q')) { QCW++; costs = []; } } // a slow machine gets a coarser base, not a slide show
+// ---- what sits on top of the picture: the screw, the glints, the words ----
+const FONT = '"Noto Serif CJK SC","Songti SC","STSong","PingFang SC","Microsoft YaHei",serif';
+function glint(p, ph) { if (!p) return; const k = 0.6 + 0.4 * Math.sin(s.t * 4 + ph), L = 13 * k; octx.strokeStyle = `rgba(255,214,90,${0.55 + 0.45 * k})`; octx.lineWidth = 1.6; octx.beginPath(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 4 + s.t * 0.6, l = i % 2 ? L * 0.55 : L; octx.moveTo(p[0] - Math.cos(a) * l, p[1] - Math.sin(a) * l); octx.lineTo(p[0] + Math.cos(a) * l, p[1] + Math.sin(a) * l); } octx.stroke(); }
+function words(t, x, y, size, a) { octx.font = `${size}px ${FONT}`; octx.textAlign = 'center'; octx.textBaseline = 'middle'; octx.lineWidth = 5; octx.strokeStyle = `rgba(6,14,24,${0.8 * a})`; octx.strokeText(t, x, y); octx.fillStyle = `rgba(255,243,214,${a})`; octx.fillText(t, x, y); }
+function drawUI() {
+  octx.globalAlpha = 1; octx.drawImage(worldC, 0, 0);
+  if (sceneName === 'title') { octx.fillStyle = 'rgba(6,12,26,0.55)'; octx.fillRect(0, 0, W, H); words('进去修', W / 2, 270, 92, 1); words('一块停了的表，和一个到不了的地方', W / 2, 370, 28, 0.9); words('点一下开始', W / 2, 520, 26, 0.6 + 0.4 * Math.sin(s.t * 3)); return; }
+  if (sceneName === 'results') { octx.fillStyle = 'rgba(6,12,26,0.6)'; octx.fillRect(0, 0, W, H); words('表走了，他也回来了。', W / 2, 300, 56, 1); words(`用了 ${events.filter(e => e.n.startsWith('hint')).length} 次提示`, W / 2, 390, 26, 0.85); words('点一下再来一次', W / 2, 520, 26, 0.6 + 0.4 * Math.sin(s.t * 3)); return; }
+  camNow();
+  if (inShop()) { if (!s.arrived) { glint(at('crown'), 0); if (!s.placed && !s.holding) glint(at('tweezers'), 2); if (s.holding) glint(at('dial'), 1); } }
+  else if (inWatch()) for (let i = 0; i < 3; i++) if (s.lumps[i] > 0) glint(at('lump' + i), i * 2);
+  if (s.dig >= 0) { const p = at('lump' + s.dig); if (p) { octx.strokeStyle = 'rgba(255,214,90,0.95)'; octx.lineWidth = 5; octx.beginPath(); octx.arc(p[0], p[1], 30, -Math.PI / 2, -Math.PI / 2 + (1 - s.lumps[s.dig]) * 6.283); octx.stroke(); } }
+  // the spring: a ring by the crown, and a small one that stays on screen
+  if (s.spring > 0 || s.wind) { octx.lineWidth = 6; octx.strokeStyle = 'rgba(6,14,24,0.6)'; octx.beginPath(); octx.arc(1060, 640, 22, 0, 6.283); octx.stroke(); octx.strokeStyle = 'rgba(255,196,46,0.95)'; octx.beginPath(); octx.arc(1060, 640, 22, -Math.PI / 2, -Math.PI / 2 + s.spring * 6.283); octx.stroke(); words('发条', 1060, 688, 16, 0.85); }
+  // the screw
+  const k = KNOB, ang = depth * tune.turns_to_enter * 6.283; octx.fillStyle = 'rgba(8,16,30,0.72)'; octx.beginPath(); octx.arc(k.x, k.y, k.r + 12, 0, 6.283); octx.fill();
+  octx.fillStyle = '#e9a23a'; octx.beginPath(); octx.arc(k.x, k.y, k.r, 0, 6.283); octx.fill(); octx.strokeStyle = '#ffd98a'; octx.lineWidth = 1; octx.beginPath(); for (let i = 0; i < 90; i++) { const a = i * 2.399, r = k.r * Math.sqrt((i + 0.5) / 90), l = 5 + (i % 5) * 2, b = a * 7 + ang; octx.moveTo(k.x + Math.cos(a + ang) * r, k.y + Math.sin(a + ang) * r); octx.lineTo(k.x + Math.cos(a + ang) * r + Math.cos(b) * l, k.y + Math.sin(a + ang) * r + Math.sin(b) * l); } octx.stroke();
+  octx.strokeStyle = '#141a33'; octx.lineWidth = 11; octx.lineCap = 'round'; octx.beginPath(); octx.moveTo(k.x - Math.cos(ang) * k.r * 0.7, k.y - Math.sin(ang) * k.r * 0.7); octx.lineTo(k.x + Math.cos(ang) * k.r * 0.7, k.y + Math.sin(ang) * k.r * 0.7); octx.stroke();
+  words(depth < 0.5 ? '绕着拧 · 进表里' : '反着拧 · 回店里', k.x, k.y - k.r - 30, 17, 0.9);
+  words('滚轮 / A D 也行　H 提示', 150, 694, 16, 0.6);
+  if (s.msgT > 0) words(s.msg, W / 2, 648, 30, Math.min(1, s.msgT * 2));
+}
+// ---- the loop: the world steps 60 times a second; the picture is repainted like stop motion ----
+function sig() { return [sceneName, depth.toFixed(4), s.lumps.map(l => l.toFixed(2)), s.spring > 0, s.u.toFixed(4), s.placed, s.holding, s.tw.x.toFixed(2), s.tw.z.toFixed(2), s.melt.toFixed(3), s.jam > 0, depth < 0.45, s.clock.toFixed(1), QCW].join('|'); }
+function loop(ts) { const dt = Math.min(0.1, (ts - prevTs) / 1000 || 0); prevTs = ts; acc += dt; while (acc >= STEP) { update(STEP); acc -= STEP; }
+  const g = sig(); if (g !== lastSig) { lastSig = g; dirty = true; }
+  const since = ts - lastR; if ((dirty && since >= 1000 / tune.render_fps) || (tune.idle_fps > 0 && since >= 1000 / tune.idle_fps)) renderWorld(ts);
+  drawUI(); requestAnimationFrame(loop); }
+window.game = { get scene() { return sceneName; }, state: s, events, press, at, get depth() { return depth; }, set depth(v) { depth = v; }, get quality() { return QCW; }, get cost() { return costs.slice(); },
+  step(n) { for (let i = 0; i < (n || 1); i++) update(STEP); }, render() { renderWorld(performance.now()); drawUI(); } };
+if (Q.get('manual') === '1') { renderWorld(0); drawUI(); } else requestAnimationFrame(loop);
+</script></body></html>
